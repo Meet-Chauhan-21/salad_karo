@@ -1,0 +1,246 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==================================================================
+   Salad Karo design tokens
+   Brand green #0C831F + "ink" greys (see tailwind.config.ts).
+   The HSL variables below only feed the few Radix/shadcn primitives
+   (dialog, select, dropdown, tooltip, toasts).
+   ================================================================== */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 225 22% 20%;
+    --card: 0 0% 100%;
+    --card-foreground: 225 22% 20%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 225 22% 20%;
+    --primary: 129 83% 28%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 14% 95%;
+    --secondary-foreground: 225 22% 20%;
+    --muted: 240 14% 95%;
+    --muted-foreground: 229 7% 44%;
+    --accent: 240 14% 95%;
+    --accent-foreground: 225 22% 20%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 3% 92%;
+    --input: 230 5% 84%;
+    --ring: 129 83% 28%;
+    --radius: 0.75rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    scrollbar-color: #d4d5d9 transparent;
+    scrollbar-width: thin;
+  }
+
+  body {
+    @apply bg-background font-sans text-ink-800 antialiased;
+    font-feature-settings: "tnum" 0;
+  }
+
+  button, a, input, select, textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #d4d5d9; border-radius: 10px; border: 2px solid #fff; }
+  ::-webkit-scrollbar-thumb:hover { background: #93959f; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+
+/* ==================================================================
+   UI kit — shared by the storefront and the admin panel.
+   Solid colours, 1px hairline borders, no gradients / glows.
+   ================================================================== */
+@layer components {
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg font-semibold transition-colors duration-150
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2
+      disabled:pointer-events-none disabled:opacity-50;
+  }
+  .btn-xs { @apply h-8 px-3 text-[13px]; }
+  .btn-sm { @apply h-9 px-3.5 text-sm; }
+  .btn-md { @apply h-11 px-5 text-[15px]; }
+  .btn-lg { @apply h-12 px-6 text-base; }
+
+  .btn-primary { @apply bg-brand-600 text-white hover:bg-brand-700 active:bg-brand-800; }
+  .btn-secondary { @apply border border-ink-300 bg-white text-ink-800 hover:border-ink-400 hover:bg-ink-50; }
+  .btn-outline-brand { @apply border border-brand-600 bg-white text-brand-600 hover:bg-brand-50; }
+  .btn-dark { @apply bg-ink-900 text-white hover:bg-ink-800; }
+  .btn-danger { @apply bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-600; }
+  .btn-ghost { @apply text-ink-700 hover:bg-ink-100; }
+  .btn-link { @apply h-auto p-0 font-bold uppercase tracking-wide text-brand-600 hover:text-brand-700; font-size: 13px; }
+
+  .field {
+    @apply h-12 w-full rounded-lg border border-ink-300 bg-white px-3.5 text-[15px] text-ink-900 transition-colors
+      placeholder:text-ink-400 hover:border-ink-400
+      focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600
+      disabled:bg-ink-50 disabled:text-ink-500;
+  }
+  .field-sm { @apply h-10 text-sm; }
+  .field-error { @apply border-red-500 focus:border-red-500 focus:ring-red-500; }
+  .field-label { @apply mb-1.5 block text-sm font-semibold text-ink-700; }
+
+  .surface { @apply rounded-2xl border border-ink-200 bg-white; }
+
+  .chip {
+    @apply inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-300 bg-white px-3.5 text-sm font-medium text-ink-700 transition-colors hover:border-ink-400;
+  }
+  .chip-active { @apply border-ink-800 bg-ink-50 text-ink-900; }
+
+  .section-title { @apply text-xl font-extrabold tracking-tight text-ink-900 md:text-2xl; }
+  .section-sub { @apply mt-1 text-sm text-ink-500; }
+
+  /* Page width matches Zepto / Blinkit: 1280px content on desktop */
+  .container-page { @apply mx-auto w-full max-w-[1280px] px-4 md:px-6 lg:px-8; }
+
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+
+  .hairline { @apply border-ink-200; }
+
+  /* Admin tables: flat rows separated by hairlines */
+  .table-flat { @apply w-full text-sm; }
+  .table-flat thead th { @apply whitespace-nowrap border-b border-ink-200 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-500; }
+  .table-flat tbody td { @apply border-b border-ink-100 px-4 py-3.5 align-middle text-ink-700; }
+  .table-flat tbody tr:last-child td { @apply border-b-0; }
+  .table-flat tbody tr { @apply transition-colors; }
+}
+
+/* ---------- Cart bar: smooth slide up / down ----------
+   The wrapper animates its height (grid rows 0fr -> 1fr) so the page padding follows smoothly,
+   while the bar itself slides up and fades in. */
+.cart-dock {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cart-dock[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+.cart-dock-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.cart-dock-bar {
+  transform: translate3d(0, 110%, 0);
+  opacity: 0;
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
+  will-change: transform, opacity;
+}
+.cart-dock[data-open="true"] .cart-dock-bar {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+}
+
+/* Small "bump" on the item count when something is added */
+@keyframes cart-bump {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+.animate-cart-bump {
+  display: inline-block;
+  transform-origin: left center;
+  animation: cart-bump 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* New order highlight on the kitchen board */
+@keyframes new-order-flash {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(12, 131, 31, 0); }
+  50% { box-shadow: 0 0 0 4px rgba(12, 131, 31, 0.25); }
+}
+.animate-new-order {
+  animation: new-order-flash 1.4s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cart-dock,
+  .cart-dock-bar {
+    transition: none;
+  }
+  .animate-cart-bump,
+  .animate-new-order {
+    animation: none;
+  }
+}
+
+/* ---------- Dropdown menus: slide open from the trigger ----------
+   Opens top → down (or bottom → up when it flips above the trigger) with a curtain reveal,
+   fades out on close. Negative clip insets keep the shadow visible once open. */
+.dd-menu {
+  transform-origin: top center;
+  animation: dd-open-down 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.dd-menu[data-up="true"] {
+  transform-origin: bottom center;
+  animation-name: dd-open-up;
+}
+.dd-menu[data-state="closed"] {
+  animation: dd-close 140ms ease-in both;
+}
+.dd-menu[data-up="true"][data-state="closed"] {
+  animation-name: dd-close-up;
+}
+@keyframes dd-open-down {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); clip-path: inset(0 0 100% 0); }
+  to { opacity: 1; transform: translateY(0) scale(1); clip-path: inset(-24px -24px -24px -24px); }
+}
+@keyframes dd-open-up {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); clip-path: inset(100% 0 0 0); }
+  to { opacity: 1; transform: translateY(0) scale(1); clip-path: inset(-24px -24px -24px -24px); }
+}
+@keyframes dd-close {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
+@keyframes dd-close-up {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(4px) scale(0.98); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dd-menu, .dd-menu[data-state="closed"] { animation-duration: 1ms; }
+}
+
+/* ---------- Order placed celebration ---------- */
+.success-pop { animation: success-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.success-circle { stroke-dasharray: 145; stroke-dashoffset: 145; animation: success-draw 600ms 150ms cubic-bezier(0.65, 0, 0.45, 1) forwards; }
+.success-check { stroke-dasharray: 36; stroke-dashoffset: 36; animation: success-draw 380ms 620ms cubic-bezier(0.65, 0, 0.45, 1) forwards; }
+.success-ring { animation: success-ring 1.6s 0.3s ease-out infinite; }
+.success-rise { animation: success-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.success-timer { animation: success-timer linear forwards; }
+.confetti-burst, .confetti-fall { position: absolute; opacity: 0; will-change: transform, opacity; }
+.confetti-burst { animation-name: confetti-burst; animation-timing-function: cubic-bezier(0.1, 0.8, 0.3, 1); animation-fill-mode: forwards; }
+.confetti-fall { animation-name: confetti-fall; animation-timing-function: linear; animation-fill-mode: forwards; }
+
+@keyframes success-pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+@keyframes success-draw { to { stroke-dashoffset: 0; } }
+@keyframes success-ring { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(2.1); opacity: 0; } }
+@keyframes success-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes success-timer { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes confetti-burst {
+  0% { opacity: 1; transform: translate(-50%, -50%) rotate(0) scale(0.4); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 90px)) rotate(var(--rot)) scale(1); }
+}
+@keyframes confetti-fall {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), 105vh) rotate(var(--rot)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .success-pop, .success-rise, .success-ring, .success-timer { animation: none; }
+  .success-circle, .success-check { animation: none; stroke-dashoffset: 0; }
+}

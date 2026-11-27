@@ -1,262 +1,255 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { buildApiUrl, API_ENDPOINTS } from '../config/api';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { API_ENDPOINTS, AUTH_EXPIRED_EVENT, ApiError, apiJson } from '@/lib/api';
+
+export interface SavedAddress {
+  _id: string;
+  label: 'Home' | 'Work' | 'Other';
+  houseNo?: string;
+  landmark?: string;
+  formattedAddress: string;
+  area?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  lat?: number;
+  lng?: number;
+  isDefault?: boolean;
+}
+
+/** user = customer · kitchen = partner kitchen login · admin = store manager · super_admin = platform owner */
+export type UserRole = 'user' | 'kitchen' | 'admin' | 'super_admin';
 
 export interface AuthUser {
+  _id?: string;
   email: string;
   name?: string;
   phone?: string;
   city?: string;
   address?: string;
+  picture?: string;
+  role?: UserRole | string;
+  authProvider?: 'local' | 'google';
+  hasPassword?: boolean;
+  addresses?: SavedAddress[];
+  membershipStatus?: string;
+  membershipEndDate?: string | null;
+  /** Only for kitchen partner logins */
+  kitchen?: { _id: string; name: string } | null;
+  createdAt?: string;
+  profileComplete?: boolean;
 }
 
-interface StoredUser extends AuthUser {
-  password: string; // Demo only; in real apps use a backend + hashing
+export interface AuthResult {
+  ok: boolean;
+  user?: AuthUser;
+  isNewUser?: boolean;
+  message?: string;
+  error?: string;
+  status?: number;
 }
-
-type AuthResult =
-  | { ok: true }
-  | { ok: false; error: string; requiresInfo?: boolean; googleData?: any; currentData?: any };
 
 interface AuthContextValue {
   user: AuthUser | null;
   isLoggedIn: boolean;
+  /** true once the cached session has been loaded (UI can render) */
   isHydrated: boolean;
+  /** true once the session has been confirmed with the server */
+  isVerified: boolean;
+  /** Store manager or owner (menu, plans, customers, settings) */
+  isAdmin: boolean;
+  /** Platform owner */
+  isSuperAdmin: boolean;
+  /** Partner kitchen login (sees only its own orders) */
+  isKitchen: boolean;
+  /** Anyone who can open the panel: kitchen, admin or super admin */
+  isStaff: boolean;
   login: (email: string, password: string) => Promise<AuthResult>;
-  register: (params: { email: string; password: string; name?: string; phone?: string; city?: string; address?: string }) => AuthResult;
-  logout: () => void;
-  updateProfile: (updates: { name?: string; city?: string; address?: string }) => AuthResult;
-  googleLogin: (token: string) => Promise<AuthResult>;
-  googleRegister: (data: { email: string; name: string; picture?: string; phone: string; city: string; address: string; token: string }) => Promise<AuthResult>;
+  register: (params: { email: string; password: string; name: string; phone?: string; city?: string; address?: string }) => Promise<AuthResult>;
+  googleLogin: (credential: string) => Promise<AuthResult>;
+  logout: () => Promise<void>;
+  logoutAllDevices: () => Promise<void>;
+  refreshUser: () => Promise<AuthUser | null>;
+  updateProfile: (updates: { name?: string; phone?: string; city?: string; address?: string }) => Promise<AuthResult>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<AuthResult>;
   setUser: (user: AuthUser | null) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-const LOCAL_STORAGE_KEY = 'skfb_auth_user_v1';
-const USERS_STORAGE_KEY = 'skfb_users_v1';
+// Only non-sensitive profile info is cached, for instant UI on reload. Tokens live in httpOnly cookies.
+const USER_CACHE_KEY = 'skfb_auth_user_v2';
+const LEGACY_KEYS = ['skfb_auth_user_v1', 'skfb_users_v1', 'authToken', 'isLoggedIn', 'isAdmin', 'isSuperAdmin', 'adminUser', 'userEmail', 'userName'];
 
-const readUsers = (): Record<string, StoredUser> => {
+const normalizeRole = (r?: string): UserRole => {
+  const s = String(r || 'user').toLowerCase().replace(/\s+/g, '_');
+  if (s === 'superadmin' || s === 'super_admin') return 'super_admin';
+  if (s === 'admin') return 'admin';
+  if (s === 'kitchen') return 'kitchen';
+  return 'user';
+};
+
+const readCache = (): AuthUser | null => {
   try {
-    const raw = localStorage.getItem(USERS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, StoredUser>) : {};
+    const raw = localStorage.getItem(USER_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && parsed.email ? parsed : null;
   } catch {
-    return {};
+    return null;
   }
 };
 
-const writeUsers = (users: Record<string, StoredUser>) => {
+const writeCache = (u: AuthUser | null) => {
   try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-  } catch {
-    // ignore
-  }
+    if (u) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
+    else localStorage.removeItem(USER_CACHE_KEY);
+  } catch { /* storage unavailable */ }
 };
+
+const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [isHydrated, setIsHydrated] = useState(false);
+  const [user, setUserState] = useState<AuthUser | null>(() => readCache());
+  const [isHydrated] = useState(true);
+  const [isVerified, setIsVerified] = useState(false);
+  const verifying = useRef(false);
 
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored) as AuthUser;
-        if (parsed && parsed.email) {
-          setUser(parsed);
-        }
-      }
-    } catch {
-      // ignore
-    }
-    setIsHydrated(true);
+  const setUser = useCallback((u: AuthUser | null) => {
+    const next = u ? { ...u, role: normalizeRole(u.role as string) } : null;
+    setUserState(next);
+    writeCache(next);
   }, []);
 
-  useEffect(() => {
+  const clearSession = useCallback(() => {
+    setUser(null);
+    try { LEGACY_KEYS.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+  }, [setUser]);
+
+  const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
     try {
-      if (user) {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(user));
-      } else {
-        localStorage.removeItem(LOCAL_STORAGE_KEY);
+      const data = await apiJson<{ user: AuthUser }>(API_ENDPOINTS.ME);
+      setUser(data.user);
+      return data.user;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        clearSession();
       }
-    } catch {
-      // ignore
+      return null;
+    } finally {
+      setIsVerified(true);
     }
-  }, [user]);
+  }, [setUser, clearSession]);
+
+  // Verify the cached session with the server once on startup.
+  useEffect(() => {
+    try { LEGACY_KEYS.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+    if (verifying.current) return;
+    verifying.current = true;
+    refreshUser();
+  }, [refreshUser]);
+
+  // Session expired / revoked anywhere in the app -> drop local state.
+  useEffect(() => {
+    const onExpired = () => clearSession();
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  }, [clearSession]);
+
+  // Keep tabs in sync (login/logout in another tab).
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === USER_CACHE_KEY) setUserState(readCache());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const handleAuthResponse = useCallback((data: any): AuthResult => {
+    setUser(data.user);
+    setIsVerified(true);
+    return { ok: true, user: { ...data.user, role: normalizeRole(data.user.role) }, isNewUser: data.isNewUser, message: data.message };
+  }, [setUser]);
 
   const login = useCallback(async (email: string, password: string): Promise<AuthResult> => {
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.LOGIN), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
-      });
-
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        const userData = {
-          email: data.email,
-          name: data.name,
-          phone: data.phone,
-          city: data.city,
-          address: data.address
-        };
-        setUser(userData);
-        // Store user data and token in localStorage
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(userData));
-        localStorage.setItem('authToken', data.jwtToken);
-        localStorage.setItem('isLoggedIn', 'true');
-        localStorage.setItem('userEmail', data.email);
-        localStorage.setItem('userName', data.name);
-        return { ok: true };
-      } else {
-        return { ok: false, error: data.message || 'Login failed' };
-      }
-    } catch (error) {
-      console.error('Login error:', error);
-      return { ok: false, error: 'Network error. Please try again.' };
+      const data = await apiJson(API_ENDPOINTS.LOGIN, { method: 'POST', body: { email: email.trim(), password } });
+      return handleAuthResponse(data);
+    } catch (e) {
+      return { ok: false, error: errMsg(e, 'Login failed. Please try again.'), status: (e as ApiError)?.status };
     }
-  }, []);
+  }, [handleAuthResponse]);
 
-  // Google Login (Step 1: Verify & Check Status)
-  const googleLogin = useCallback(async (token: string): Promise<AuthResult> => {
+  const register = useCallback(async (params: { email: string; password: string; name: string; phone?: string; city?: string; address?: string }): Promise<AuthResult> => {
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.GOOGLE_LOGIN), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token })
-      });
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        // User logged in successfully
-        const userData: AuthUser = {
-          email: data.email,
-          name: data.name,
-          phone: data.phone,
-          city: data.city,
-          address: data.address
-        };
-        setUser(userData);
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(userData));
-        localStorage.setItem('authToken', data.jwtToken);
-        localStorage.setItem('isLoggedIn', 'true');
-        return { ok: true };
-      } else if (data.requiresInfo) {
-        // User needs to complete profile
-        return {
-          ok: false,
-          error: 'Profile incomplete',
-          requiresInfo: true,
-          googleData: data.googleData,
-          currentData: data.currentData
-        };
-      }
-      return { ok: false, error: data.message || 'Login failed' };
-    } catch (error) {
-      console.error('Google Login Error:', error);
-      return { ok: false, error: 'Network error' };
+      const data = await apiJson(API_ENDPOINTS.SIGNUP, { method: 'POST', body: params });
+      return handleAuthResponse(data);
+    } catch (e) {
+      return { ok: false, error: errMsg(e, 'Registration failed. Please try again.') };
     }
-  }, []);
+  }, [handleAuthResponse]);
 
-  // Google Register (Step 2: Complete Profile)
-  const googleRegister = useCallback(async (data: { email: string; name: string; picture?: string; phone: string; city: string; address: string; token: string }): Promise<AuthResult> => {
+  const googleLogin = useCallback(async (credential: string): Promise<AuthResult> => {
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.GOOGLE_REGISTER), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      });
-      const resData = await response.json();
-
-      if (response.ok && resData.success) {
-        const userData: AuthUser = {
-          email: resData.email,
-          name: resData.name,
-          phone: resData.phone,
-          city: resData.city,
-          address: resData.address
-        };
-        setUser(userData);
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(userData));
-        localStorage.setItem('authToken', resData.jwtToken);
-        localStorage.setItem('isLoggedIn', 'true');
-        return { ok: true };
-      }
-      return { ok: false, error: resData.message || 'Registration failed' };
-    } catch (error) {
-      console.error('Google Register Error:', error);
-      return { ok: false, error: 'Network error' };
+      const data = await apiJson(API_ENDPOINTS.GOOGLE_LOGIN, { method: 'POST', body: { credential } });
+      return handleAuthResponse(data);
+    } catch (e) {
+      return { ok: false, error: errMsg(e, 'Google sign-in failed. Please try again.') };
     }
-  }, []);
+  }, [handleAuthResponse]);
 
-  const register = useCallback((params: { email: string; password: string; name?: string; phone?: string; city?: string; address?: string }): AuthResult => {
-    // This function sets user state after successful backend registration
-    const { email, name, phone, city, address } = params;
-    const userData = { email, name, phone, city, address };
-    setUser(userData);
+  const logout = useCallback(async () => {
+    try {
+      await apiJson(API_ENDPOINTS.LOGOUT, { method: 'POST' });
+    } catch { /* clear locally anyway */ }
+    clearSession();
+  }, [clearSession]);
 
-    // Store user data in localStorage
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(userData));
+  const logoutAllDevices = useCallback(async () => {
+    try {
+      await apiJson(API_ENDPOINTS.LOGOUT_ALL, { method: 'POST' });
+    } catch { /* ignore */ }
+    clearSession();
+  }, [clearSession]);
 
-    return { ok: true };
-  }, []);
-
-  const updateProfile = useCallback((updates: { name?: string; city?: string; address?: string }): AuthResult => {
-    if (!user) return { ok: false, error: 'Not authenticated' };
-
-    const users = readUsers();
-    const key = user.email.toLowerCase();
-    const current = users[key];
-
-    if (!current) {
-      // If user data not found, create it from current user state with a default password
-      // In a real app, this would require re-authentication or backend verification
-      const newUserData: StoredUser = {
-        email: user.email,
-        name: user.name || '',
-        phone: user.phone || '',
-        city: user.city || '',
-        address: user.address || '',
-        password: 'temp_password' // Temporary password - in real apps, handle this differently
-      };
-      users[key] = newUserData;
+  const updateProfile = useCallback(async (updates: { name?: string; phone?: string; city?: string; address?: string }): Promise<AuthResult> => {
+    try {
+      const data = await apiJson(API_ENDPOINTS.UPDATE_PROFILE, { method: 'PUT', body: updates });
+      setUser(data.user);
+      return { ok: true, user: data.user, message: data.message };
+    } catch (e) {
+      return { ok: false, error: errMsg(e, 'Could not update profile') };
     }
+  }, [setUser]);
 
-    // Update with new data
-    const next: StoredUser = {
-      ...users[key],
-      name: updates.name ?? users[key].name,
-      city: updates.city ?? users[key].city,
-      address: updates.address ?? users[key].address
-    };
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string): Promise<AuthResult> => {
+    try {
+      const data = await apiJson(API_ENDPOINTS.CHANGE_PASSWORD, { method: 'PUT', body: { currentPassword, newPassword } });
+      setUser(data.user);
+      return { ok: true, user: data.user, message: data.message };
+    } catch (e) {
+      return { ok: false, error: errMsg(e, 'Could not change password') };
+    }
+  }, [setUser]);
 
-    users[key] = next;
-    writeUsers(users);
-    setUser({ email: next.email, name: next.name, phone: next.phone, city: next.city, address: next.address });
-    return { ok: true };
-  }, [user]);
-
-  const logout = useCallback(() => {
-    setUser(null);
-    // Clear all user-related localStorage data
-    localStorage.removeItem(LOCAL_STORAGE_KEY);
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('isLoggedIn');
-    localStorage.removeItem('userEmail');
-    localStorage.removeItem('userName');
-    localStorage.removeItem('isAdmin');
-    localStorage.removeItem('adminUser');
-    // Dispatch custom event to notify other components (like AdminAccessButton)
-    window.dispatchEvent(new Event('admin-logout'));
-  }, []);
-
-  const value = useMemo<AuthContextValue>(
-    () => ({ user, isLoggedIn: !!user, isHydrated, login, register, logout, updateProfile, googleLogin, googleRegister, setUser }),
-    [user, isHydrated, login, register, logout, updateProfile, googleLogin, googleRegister]
-  );
+  const role = normalizeRole(user?.role as string);
+  const value = useMemo<AuthContextValue>(() => ({
+    user,
+    isLoggedIn: !!user,
+    isHydrated,
+    isVerified,
+    isAdmin: role === 'admin' || role === 'super_admin',
+    isSuperAdmin: role === 'super_admin',
+    isKitchen: role === 'kitchen',
+    isStaff: role === 'kitchen' || role === 'admin' || role === 'super_admin',
+    login,
+    register,
+    googleLogin,
+    logout,
+    logoutAllDevices,
+    refreshUser,
+    updateProfile,
+    changePassword,
+    setUser,
+  }), [user, isHydrated, isVerified, role, login, register, googleLogin, logout, logoutAllDevices, refreshUser, updateProfile, changePassword, setUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
@@ -266,5 +259,3 @@ export const useAuth = (): AuthContextValue => {
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
 };
-
-

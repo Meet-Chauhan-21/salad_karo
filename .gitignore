@@ -10,8 +10,12 @@ lerna-debug.log*
 # Node modules (recursively ignores all node_modules folders)
 node_modules/
 
-# Environment variables (recursively ignores all .env files)
-.env*
+# Environment variables
+.env
+.env.local
+.env.production
+.env*.local
+!.env.example
 
 # Build outputs
 dist/

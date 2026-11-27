@@ -21,6 +21,8 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       "@typescript-eslint/no-unused-vars": "off",
+      // API payloads are loosely typed in a few places; flag them without failing the build
+      "@typescript-eslint/no-explicit-any": "warn",
     },
   },
 );

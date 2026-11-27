@@ -1,513 +1,390 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
-import { buildApiUrl, API_ENDPOINTS } from '../config/api';
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState, ReactNode } from 'react';
+import { API_ENDPOINTS, apiJson } from '@/lib/api';
 
-interface Order {
+/* ------------------------------------------------------------------ */
+/*  Types                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface AdminOrder {
   _id: string;
+  userId?: string;
   userEmail: string;
   userName?: string;
   userPhone?: string;
-  items: Array<{
-    name: string;
-    quantity: number;
-    price: number;
-  }>;
+  userAddress?: string;
+  userCity?: string;
+  deliveryLocation?: {
+    label?: string; houseNo?: string; landmark?: string; formattedAddress?: string; area?: string; city?: string; pincode?: string; lat?: number; lng?: number;
+  };
+  deliveryInstructions?: string;
+  items: Array<{ name: string; quantity: number; price: number; itemType?: string; image?: string }>;
+  subtotal: number;
+  discount?: number;
+  couponCode?: string;
+  tax: number;
+  delivery: number;
   total: number;
-  status: 'Processing' | 'Delivered' | 'Cancelled';
+  status: string;
+  statusHistory?: { status: string; at: string; by?: string }[];
+  rating?: { stars: number; comment?: string; at?: string };
+  paymentMethod?: 'Razorpay' | 'COD';
+  paymentStatus?: 'Pending' | 'Paid' | 'Failed' | 'Refunded';
+  razorpayPaymentId?: string;
+  refundId?: string;
+  refundedAt?: string;
+  refundError?: string;
   orderDate: string;
-  deliveryDate: string;
+  deliveryDate?: string;
+  kitchen?: string | null;
+  kitchenName?: string;
+  kitchenAssignedAt?: string;
+  kitchenDistanceKm?: number;
+  kitchenLog?: { kitchenName?: string; action: string; by?: string; at: string }[];
 }
 
-interface Salad {
+export interface AdminSalad {
   _id: string;
   name: string;
   description: string;
   price: number;
   originalPrice?: number;
   image: string;
+  images?: string[];
   rating: number;
   reviews: number;
   badge?: string;
   category: string;
   isActive: boolean;
+  ingredients?: string[] | string;
+  calories?: number | null;
+  protein?: number | null;
+  carbs?: number | null;
+  fat?: number | null;
+  fiber?: number | null;
+  servingSize?: string;
+  prepTimeMins?: number | null;
 }
 
-interface Membership {
+export interface AdminPlan {
   _id: string;
-  id?: string; // For compatibility
+  id: string;
   planName: string;
   planType: 'Starter' | 'Popular' | 'Elite';
   price: number;
   originalPrice: number;
-  duration: number; // in months
+  duration: number; // months
   saladsPerWeek: string;
   features: string[];
   discount: number;
   isActive: boolean;
-  name?: string; // Alias for planName
 }
 
-interface User {
+export interface AdminCustomer {
   _id: string;
   name: string;
   email: string;
   role: string;
   phone?: string;
-  createdAt: string;
+  city?: string;
+  address?: string;
+  picture?: string;
+  authProvider?: string;
+  totalOrders: number;
+  totalSpent: number;
+  lastOrderAt?: string | null;
+  lastLoginAt?: string | null;
+  membershipStatus?: string;
+  addressCount?: number;
+  joinDate: string;
   isActive: boolean;
+  isBlocked: boolean;
+  status: 'active' | 'inactive' | 'blocked';
+}
+
+export interface Kitchen {
+  _id: string;
+  name: string;
+  code: string;
+  ownerName: string;
+  phone: string;
+  address: string;
+  area: string;
+  city: string;
+  lat: number | null;
+  lng: number | null;
+  serviceRadiusKm: number;
+  commissionPercent: number;
+  isActive: boolean;
+  isAccepting: boolean;
+  notes: string;
+  members: { _id: string; name: string; email: string; phone?: string; isBlocked: boolean; lastLoginAt?: string | null }[];
+  stats: { activeOrders: number; todayOrders: number; todayRevenue: number; totalOrders: number; deliveredOrders: number; revenue: number; earnings: number; paidOut?: number; balanceDue?: number; lastPayoutAt?: string | null };
 }
 
 interface AdminDataContextType {
-  // Orders
-  orders: Order[];
+  orders: AdminOrder[];
   ordersLoading: boolean;
   ordersError: string | null;
+  /** Increments after every successful order fetch (used for new-order alerts). */
+  ordersVersion: number;
   fetchOrders: (force?: boolean) => Promise<void>;
-  updateOrderStatus: (orderId: string, status: string) => Promise<void>;
-  
-  // Salads
-  salads: Salad[];
+  updateOrderStatus: (orderId: string, status: string, paymentStatus?: string) => Promise<string>;
+  /** Retry the Razorpay refund of a cancelled, paid online order. */
+  retryRefund: (orderId: string) => Promise<string>;
+  assignOrderKitchen: (orderId: string, kitchenId: string | null) => Promise<string>;
+  rejectOrder: (orderId: string, reason?: string) => Promise<string>;
+  /** Bulk action on selected orders. Returns the server's summary message. */
+  bulkOrders: (ids: string[], action: 'status' | 'paid' | 'assign' | 'delete', extra?: { status?: string; kitchenId?: string | null }) => Promise<string>;
+
+  salads: AdminSalad[];
   saladsLoading: boolean;
-  saladsError: string | null;
   fetchSalads: (force?: boolean) => Promise<void>;
-  addSalad: (salad: Partial<Salad>) => Promise<void>;
-  updateSalad: (id: string, salad: Partial<Salad>) => Promise<void>;
+  addSalad: (salad: Partial<AdminSalad>) => Promise<void>;
+  updateSalad: (id: string, salad: Partial<AdminSalad>) => Promise<void>;
   deleteSalad: (id: string) => Promise<void>;
   toggleSaladStatus: (id: string) => Promise<void>;
-  
-  // Memberships
-  memberships: Membership[];
+
+  memberships: AdminPlan[];
   membershipsLoading: boolean;
-  membershipsError: string | null;
   fetchMemberships: (force?: boolean) => Promise<void>;
-  addMembership: (membership: Partial<Membership>) => Promise<void>;
-  updateMembership: (id: string, membership: Partial<Membership>) => Promise<void>;
+  addMembership: (plan: Partial<AdminPlan>) => Promise<void>;
+  updateMembership: (id: string, plan: Partial<AdminPlan>) => Promise<void>;
   deleteMembership: (id: string) => Promise<void>;
   toggleMembershipStatus: (id: string) => Promise<void>;
-  
-  // Users
-  users: User[];
+
+  users: AdminCustomer[];
   usersLoading: boolean;
-  usersError: string | null;
   fetchUsers: (force?: boolean) => Promise<void>;
-  updateUserStatus: (id: string, isActive: boolean) => Promise<void>;
-  
-  // Refresh all data
-  refreshAllData: () => Promise<void>;
+  updateUserStatus: (id: string, action: 'block' | 'unblock' | 'activate' | 'deactivate') => Promise<void>;
+
+  kitchens: Kitchen[];
+  kitchensLoading: boolean;
+  fetchKitchens: (force?: boolean) => Promise<void>;
+  saveKitchen: (data: Partial<Kitchen>, id?: string) => Promise<Kitchen>;
+  deleteKitchen: (id: string) => Promise<void>;
 }
 
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 
+const toPlan = (p: any): AdminPlan => ({ ...p, id: p._id || p.id });
+const byDateDesc = (a: AdminOrder, b: AdminOrder) => new Date(b.orderDate).getTime() - new Date(a.orderDate).getTime();
+
+/**
+ * Admin panel data cache. Mounted only inside the admin layout, so customers never load it.
+ * Each list is fetched once and refreshed on demand (`force`).
+ */
 export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  // Orders State
-  const [orders, setOrders] = useState<Order[]>([]);
+  const fetched = useRef({ orders: false, salads: false, plans: false, users: false, kitchens: false });
+
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
-  const [ordersFetched, setOrdersFetched] = useState(false);
-  
-  // Salads State
-  const [salads, setSalads] = useState<Salad[]>([]);
+  const [ordersVersion, setOrdersVersion] = useState(0);
+  const [salads, setSalads] = useState<AdminSalad[]>([]);
   const [saladsLoading, setSaladsLoading] = useState(false);
-  const [saladsError, setSaladsError] = useState<string | null>(null);
-  const [saladsFetched, setSaladsFetched] = useState(false);
-  
-  // Memberships State
-  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [memberships, setMemberships] = useState<AdminPlan[]>([]);
   const [membershipsLoading, setMembershipsLoading] = useState(false);
-  const [membershipsError, setMembershipsError] = useState<string | null>(null);
-  const [membershipsFetched, setMembershipsFetched] = useState(false);
-  
-  // Users State
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<AdminCustomer[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
-  const [usersError, setUsersError] = useState<string | null>(null);
-  const [usersFetched, setUsersFetched] = useState(false);
+  const [kitchens, setKitchens] = useState<Kitchen[]>([]);
+  const [kitchensLoading, setKitchensLoading] = useState(false);
 
-  // Fetch Orders
-  const fetchOrders = useCallback(async (force: boolean = false) => {
-    if (!force && ordersFetched) {
-      console.log('Orders already fetched, using cached data');
-      return;
-    }
-    
+  /* ---------------- Orders ---------------- */
+  const fetchOrders = useCallback(async (force = false) => {
+    if (!force && fetched.current.orders) return;
     setOrdersLoading(true);
     setOrdersError(null);
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.GET_ALL_ORDERS));
-      const data = await response.json();
-      if (data.success) {
-        const sortedOrders = data.orders.sort((a: Order, b: Order) =>
-          new Date(b.orderDate).getTime() - new Date(a.orderDate).getTime()
-        );
-        setOrders(sortedOrders);
-        setOrdersFetched(true);
-      } else {
-        setOrdersError('Failed to fetch orders');
-      }
-    } catch (error) {
-      console.error('Error fetching orders:', error);
-      setOrdersError((error as Error).message);
+      const data = await apiJson<{ orders: AdminOrder[] }>(API_ENDPOINTS.GET_ALL_ORDERS);
+      setOrders((Array.isArray(data.orders) ? data.orders : []).sort(byDateDesc));
+      setOrdersVersion((v) => v + 1);
+      fetched.current.orders = true;
+    } catch (e) {
+      setOrdersError((e as Error).message);
     } finally {
       setOrdersLoading(false);
     }
-  }, [ordersFetched]);
+  }, []);
 
-  // Update Order Status
-  const updateOrderStatus = useCallback(async (orderId: string, status: string) => {
+  const patchOrder = (order: Partial<AdminOrder> & { _id: string }) =>
+    setOrders((prev) => prev.map((o) => (o._id === order._id ? { ...o, ...order } : o)));
+
+  const updateOrderStatus = useCallback(async (orderId: string, status: string, paymentStatus?: string) => {
+    const data = await apiJson<{ order: AdminOrder; message: string }>(API_ENDPOINTS.UPDATE_ORDER_STATUS(orderId), {
+      method: 'PUT',
+      body: { status, ...(paymentStatus ? { paymentStatus } : {}) },
+    });
+    if (data.order) patchOrder(data.order);
+    return data.message;
+  }, []);
+
+  const retryRefund = useCallback(async (orderId: string) => {
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.UPDATE_ORDER_STATUS(orderId)), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setOrders(prev => prev.map(order =>
-          order._id === orderId ? { ...order, status: status as any } : order
-        ));
-      } else {
-        throw new Error(data.message || 'Failed to update order');
-      }
-    } catch (error) {
-      console.error('Error updating order:', error);
-      throw error;
+      const data = await apiJson<{ order: AdminOrder; message: string }>(API_ENDPOINTS.RETRY_REFUND(orderId), { method: 'POST' });
+      if (data.order) patchOrder(data.order);
+      return data.message;
+    } catch (e) {
+      // keep the latest refund error on screen
+      apiJson<{ order: AdminOrder }>(API_ENDPOINTS.ORDER(orderId)).then((d) => d.order && patchOrder(d.order)).catch(() => {});
+      throw e;
     }
   }, []);
 
-  // Fetch Salads
-  const fetchSalads = useCallback(async (force: boolean = false) => {
-    if (!force && saladsFetched) {
-      console.log('Salads already fetched, using cached data');
-      return;
+  const assignOrderKitchen = useCallback(async (orderId: string, kitchenId: string | null) => {
+    const data = await apiJson<{ order: AdminOrder; message: string }>(API_ENDPOINTS.ASSIGN_ORDER_KITCHEN(orderId), { method: 'POST', body: { kitchenId } });
+    if (data.order) patchOrder(data.order);
+    return data.message;
+  }, []);
+
+  const bulkOrders = useCallback(async (ids: string[], action: 'status' | 'paid' | 'assign' | 'delete', extra: { status?: string; kitchenId?: string | null } = {}) => {
+    const data = await apiJson<{ message: string; orders?: AdminOrder[]; deleted?: string[] }>(API_ENDPOINTS.BULK_ORDERS, { method: 'POST', body: { ids, action, ...extra } });
+    if (data.deleted?.length) {
+      const gone = new Set(data.deleted);
+      setOrders((prev) => prev.filter((o) => !gone.has(o._id)));
     }
-    
+    if (data.orders?.length) {
+      const byId = new Map(data.orders.map((o) => [o._id, o]));
+      setOrders((prev) => prev.map((o) => (byId.has(o._id) ? { ...o, ...byId.get(o._id)! } : o)));
+    }
+    return data.message;
+  }, []);
+
+  const rejectOrder = useCallback(async (orderId: string, reason?: string) => {
+    const data = await apiJson<{ message: string }>(API_ENDPOINTS.REJECT_ORDER(orderId), { method: 'POST', body: { reason } });
+    setOrders((prev) => prev.filter((o) => o._id !== orderId));
+    return data.message;
+  }, []);
+
+  /* ---------------- Salads ---------------- */
+  const fetchSalads = useCallback(async (force = false) => {
+    if (!force && fetched.current.salads) return;
     setSaladsLoading(true);
-    setSaladsError(null);
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.GET_ALL_SALADS));
-      const data = await response.json();
-      if (data.success) {
-        setSalads(data.salads);
-        setSaladsFetched(true);
-      } else {
-        setSaladsError('Failed to fetch salads');
-      }
-    } catch (error) {
-      console.error('Error fetching salads:', error);
-      setSaladsError((error as Error).message);
+      const data = await apiJson<{ salads: AdminSalad[] }>(API_ENDPOINTS.ADMIN_ALL_SALADS);
+      setSalads(Array.isArray(data.salads) ? data.salads : []);
+      fetched.current.salads = true;
     } finally {
       setSaladsLoading(false);
     }
-  }, [saladsFetched]);
-
-  // Add Salad
-  const addSalad = useCallback(async (salad: Partial<Salad>) => {
-    try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.ADD_SALAD), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(salad),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setSalads(prev => [...prev, data.salad]);
-      } else {
-        throw new Error(data.message || 'Failed to add salad');
-      }
-    } catch (error) {
-      console.error('Error adding salad:', error);
-      throw error;
-    }
   }, []);
 
-  // Update Salad
-  const updateSalad = useCallback(async (id: string, salad: Partial<Salad>) => {
-    try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.UPDATE_SALAD(id)), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(salad),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setSalads(prev => prev.map(s => s._id === id ? { ...s, ...salad } : s));
-      } else {
-        throw new Error(data.message || 'Failed to update salad');
-      }
-    } catch (error) {
-      console.error('Error updating salad:', error);
-      throw error;
-    }
+  const addSalad = useCallback(async (salad: Partial<AdminSalad>) => {
+    const data = await apiJson<{ salad: AdminSalad }>(API_ENDPOINTS.CREATE_SALAD, { method: 'POST', body: salad });
+    setSalads((prev) => [data.salad, ...prev]);
   }, []);
 
-  // Delete Salad
+  const updateSalad = useCallback(async (id: string, salad: Partial<AdminSalad>) => {
+    const data = await apiJson<{ salad?: AdminSalad }>(API_ENDPOINTS.UPDATE_SALAD(id), { method: 'PUT', body: salad });
+    setSalads((prev) => prev.map((s) => (s._id === id ? { ...s, ...(data.salad || salad) } : s)));
+  }, []);
+
   const deleteSalad = useCallback(async (id: string) => {
-    try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.DELETE_SALAD(id)), {
-        method: 'DELETE',
-      });
-      const data = await response.json();
-      if (data.success) {
-        setSalads(prev => prev.filter(s => s._id !== id));
-      } else {
-        throw new Error(data.message || 'Failed to delete salad');
-      }
-    } catch (error) {
-      console.error('Error deleting salad:', error);
-      throw error;
-    }
+    await apiJson(API_ENDPOINTS.DELETE_SALAD(id), { method: 'DELETE' });
+    setSalads((prev) => prev.filter((s) => s._id !== id));
   }, []);
 
-  // Toggle Salad Status
   const toggleSaladStatus = useCallback(async (id: string) => {
-    try {
-      const salad = salads.find(s => s._id === id);
-      if (!salad) return;
-      
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.TOGGLE_SALAD_STATUS(id)), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isActive: !salad.isActive }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setSalads(prev => prev.map(s => s._id === id ? { ...s, isActive: !s.isActive } : s));
-      } else {
-        throw new Error(data.message || 'Failed to toggle salad status');
-      }
-    } catch (error) {
-      console.error('Error toggling salad status:', error);
-      throw error;
-    }
+    const current = salads.find((s) => s._id === id);
+    if (!current) return;
+    await apiJson(API_ENDPOINTS.TOGGLE_SALAD_STATUS(id), { method: 'PUT', body: { isActive: !current.isActive } });
+    setSalads((prev) => prev.map((s) => (s._id === id ? { ...s, isActive: !s.isActive } : s)));
   }, [salads]);
 
-  // Fetch Memberships
-  const fetchMemberships = useCallback(async (force: boolean = false) => {
-    if (!force && membershipsFetched) {
-      console.log('Memberships already fetched, using cached data');
-      return;
-    }
-    
+  /* ---------------- Plans ---------------- */
+  const fetchMemberships = useCallback(async (force = false) => {
+    if (!force && fetched.current.plans) return;
     setMembershipsLoading(true);
-    setMembershipsError(null);
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.GET_ALL_MEMBERSHIPS));
-      const data = await response.json();
-      // Backend returns array directly, not wrapped in success object
-      if (Array.isArray(data)) {
-        // Transform data to include both _id and id for compatibility
-        const transformedMemberships = data.map((m: any) => ({
-          ...m,
-          id: m._id || m.id,
-          name: m.planName
-        }));
-        setMemberships(transformedMemberships);
-        setMembershipsFetched(true);
-      } else {
-        setMembershipsError('Invalid response format');
-      }
-    } catch (error) {
-      console.error('Error fetching memberships:', error);
-      setMembershipsError((error as Error).message);
+      const data = await apiJson<any>(API_ENDPOINTS.GET_ALL_MEMBERSHIPS);
+      const list = Array.isArray(data) ? data : Array.isArray(data?.plans) ? data.plans : [];
+      setMemberships(list.map(toPlan));
+      fetched.current.plans = true;
     } finally {
       setMembershipsLoading(false);
     }
-  }, [membershipsFetched]);
-
-  // Add Membership
-  const addMembership = useCallback(async (membership: Partial<Membership>) => {
-    try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.ADD_MEMBERSHIP), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(membership),
-      });
-      const data = await response.json();
-      if (data.plan) {
-        const transformedPlan = {
-          ...data.plan,
-          id: data.plan._id || data.plan.id,
-          name: data.plan.planName
-        };
-        setMemberships(prev => [...prev, transformedPlan]);
-        return transformedPlan;
-      } else {
-        throw new Error(data.message || 'Failed to add membership');
-      }
-    } catch (error) {
-      console.error('Error adding membership:', error);
-      throw error;
-    }
   }, []);
 
-  // Update Membership
-  const updateMembership = useCallback(async (id: string, membership: Partial<Membership>) => {
-    try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.UPDATE_MEMBERSHIP(id)), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(membership),
-      });
-      const data = await response.json();
-      if (data.plan) {
-        const transformedPlan = {
-          ...data.plan,
-          id: data.plan._id || data.plan.id,
-          name: data.plan.planName
-        };
-        setMemberships(prev => prev.map(m => (m._id === id || m.id === id) ? { ...m, ...transformedPlan } : m));
-        return transformedPlan;
-      } else {
-        throw new Error(data.message || 'Failed to update membership');
-      }
-    } catch (error) {
-      console.error('Error updating membership:', error);
-      throw error;
-    }
+  const addMembership = useCallback(async (plan: Partial<AdminPlan>) => {
+    const data = await apiJson<{ plan: AdminPlan }>(API_ENDPOINTS.CREATE_PLAN, { method: 'POST', body: plan });
+    setMemberships((prev) => [...prev, toPlan(data.plan)]);
   }, []);
 
-  // Delete Membership
+  const updateMembership = useCallback(async (id: string, plan: Partial<AdminPlan>) => {
+    const data = await apiJson<{ plan: AdminPlan }>(API_ENDPOINTS.UPDATE_MEMBERSHIP(id), { method: 'PUT', body: plan });
+    setMemberships((prev) => prev.map((m) => (m.id === id ? { ...m, ...toPlan(data.plan) } : m)));
+  }, []);
+
   const deleteMembership = useCallback(async (id: string) => {
-    try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.DELETE_MEMBERSHIP(id)), {
-        method: 'DELETE',
-      });
-      const data = await response.json();
-      if (data.message) {
-        setMemberships(prev => prev.filter(m => m._id !== id && m.id !== id));
-      } else {
-        throw new Error(data.message || 'Failed to delete membership');
-      }
-    } catch (error) {
-      console.error('Error deleting membership:', error);
-      throw error;
-    }
+    await apiJson(API_ENDPOINTS.DELETE_MEMBERSHIP(id), { method: 'DELETE' });
+    setMemberships((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
-  // Toggle Membership Status
   const toggleMembershipStatus = useCallback(async (id: string) => {
-    try {
-      const membership = memberships.find(m => m._id === id || m.id === id);
-      if (!membership) return;
-      
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.TOGGLE_PLAN_STATUS + `/${id}`), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const data = await response.json();
-      if (data.plan) {
-        setMemberships(prev => prev.map(m => 
-          (m._id === id || m.id === id) ? { ...m, isActive: !m.isActive } : m
-        ));
-      } else {
-        throw new Error(data.message || 'Failed to toggle membership status');
-      }
-    } catch (error) {
-      console.error('Error toggling membership status:', error);
-      throw error;
-    }
-  }, [memberships]);
+    await apiJson(`${API_ENDPOINTS.TOGGLE_PLAN_STATUS}/${id}`, { method: 'PUT' });
+    setMemberships((prev) => prev.map((m) => (m.id === id ? { ...m, isActive: !m.isActive } : m)));
+  }, []);
 
-  // Fetch Users
-  const fetchUsers = useCallback(async (force: boolean = false) => {
-    if (!force && usersFetched) {
-      console.log('Users already fetched, using cached data');
-      return;
-    }
-    
+  /* ---------------- Customers ---------------- */
+  const fetchUsers = useCallback(async (force = false) => {
+    if (!force && fetched.current.users) return;
     setUsersLoading(true);
-    setUsersError(null);
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.GET_ALL_USERS));
-      const data = await response.json();
-      if (data.success) {
-        setUsers(data.users);
-        setUsersFetched(true);
-      } else {
-        setUsersError('Failed to fetch users');
-      }
-    } catch (error) {
-      console.error('Error fetching users:', error);
-      setUsersError((error as Error).message);
+      const data = await apiJson<{ users: AdminCustomer[] }>(API_ENDPOINTS.GET_ALL_USERS);
+      setUsers(Array.isArray(data.users) ? data.users : []);
+      fetched.current.users = true;
     } finally {
       setUsersLoading(false);
     }
-  }, [usersFetched]);
+  }, []);
 
-  // Update User Status
-  const updateUserStatus = useCallback(async (id: string, isActive: boolean) => {
+  const updateUserStatus = useCallback(async (id: string, action: 'block' | 'unblock' | 'activate' | 'deactivate') => {
+    const data = await apiJson<{ user: Partial<AdminCustomer> }>(API_ENDPOINTS.UPDATE_USER_STATUS(id), { method: 'PATCH', body: { action } });
+    setUsers((prev) => prev.map((u) => (u._id === id ? { ...u, ...data.user } : u)));
+  }, []);
+
+  /* ---------------- Kitchens ---------------- */
+  const fetchKitchens = useCallback(async (force = false) => {
+    if (!force && fetched.current.kitchens) return;
+    setKitchensLoading(true);
     try {
-      const response = await fetch(buildApiUrl(API_ENDPOINTS.UPDATE_USER_STATUS(id)), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isActive }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setUsers(prev => prev.map(u => u._id === id ? { ...u, isActive } : u));
-      } else {
-        throw new Error(data.message || 'Failed to update user status');
-      }
-    } catch (error) {
-      console.error('Error updating user status:', error);
-      throw error;
+      const data = await apiJson<{ kitchens: Kitchen[] }>(API_ENDPOINTS.KITCHENS);
+      setKitchens(Array.isArray(data.kitchens) ? data.kitchens : []);
+      fetched.current.kitchens = true;
+    } finally {
+      setKitchensLoading(false);
     }
   }, []);
 
-  // Refresh All Data
-  const refreshAllData = useCallback(async () => {
-    await Promise.all([
-      fetchOrders(true),
-      fetchSalads(true),
-      fetchMemberships(true),
-      fetchUsers(true),
-    ]);
-  }, [fetchOrders, fetchSalads, fetchMemberships, fetchUsers]);
+  const saveKitchen = useCallback(async (body: Partial<Kitchen>, id?: string) => {
+    const data = await apiJson<{ kitchen: Kitchen }>(id ? API_ENDPOINTS.KITCHEN(id) : API_ENDPOINTS.KITCHENS, { method: id ? 'PUT' : 'POST', body });
+    setKitchens((prev) => (id ? prev.map((k) => (k._id === id ? { ...k, ...data.kitchen } : k)) : [...prev, data.kitchen]));
+    return data.kitchen;
+  }, []);
 
-  const value: AdminDataContextType = {
-    orders,
-    ordersLoading,
-    ordersError,
-    fetchOrders,
-    updateOrderStatus,
-    
-    salads,
-    saladsLoading,
-    saladsError,
-    fetchSalads,
-    addSalad,
-    updateSalad,
-    deleteSalad,
-    toggleSaladStatus,
-    
-    memberships,
-    membershipsLoading,
-    membershipsError,
-    fetchMemberships,
-    addMembership,
-    updateMembership,
-    deleteMembership,
-    toggleMembershipStatus,
-    
-    users,
-    usersLoading,
-    usersError,
-    fetchUsers,
-    updateUserStatus,
-    
-    refreshAllData,
-  };
+  const deleteKitchen = useCallback(async (id: string) => {
+    await apiJson(API_ENDPOINTS.KITCHEN(id), { method: 'DELETE' });
+    setKitchens((prev) => prev.filter((k) => k._id !== id));
+  }, []);
 
-  return (
-    <AdminDataContext.Provider value={value}>
-      {children}
-    </AdminDataContext.Provider>
-  );
+  const value = useMemo<AdminDataContextType>(() => ({
+    orders, ordersLoading, ordersError, ordersVersion, fetchOrders, updateOrderStatus, retryRefund, assignOrderKitchen, rejectOrder, bulkOrders,
+    salads, saladsLoading, fetchSalads, addSalad, updateSalad, deleteSalad, toggleSaladStatus,
+    memberships, membershipsLoading, fetchMemberships, addMembership, updateMembership, deleteMembership, toggleMembershipStatus,
+    users, usersLoading, fetchUsers, updateUserStatus,
+    kitchens, kitchensLoading, fetchKitchens, saveKitchen, deleteKitchen,
+  }), [
+    orders, ordersLoading, ordersError, ordersVersion, fetchOrders, updateOrderStatus, retryRefund, assignOrderKitchen, rejectOrder, bulkOrders,
+    salads, saladsLoading, fetchSalads, addSalad, updateSalad, deleteSalad, toggleSaladStatus,
+    memberships, membershipsLoading, fetchMemberships, addMembership, updateMembership, deleteMembership, toggleMembershipStatus,
+    users, usersLoading, fetchUsers, updateUserStatus,
+    kitchens, kitchensLoading, fetchKitchens, saveKitchen, deleteKitchen,
+  ]);
+
+  return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;
 };
 
 export const useAdminData = () => {
   const context = useContext(AdminDataContext);
-  if (context === undefined) {
-    throw new Error('useAdminData must be used within an AdminDataProvider');
-  }
+  if (!context) throw new Error('useAdminData must be used within an AdminDataProvider');
   return context;
 };
