@@ -5,22 +5,22 @@ import App from '@/app/App';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { reloadOnceForNewBuild } from '@/lib/lazyWithRetry';
 import '@/styles/index.css';
+import { GOOGLE_CLIENT_ID } from '@/lib/google';
 
-const GOOGLE_CLIENT_ID =
-  (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) ||
-  '318933593038-1tshushq39nspa53jarvs68hmf6a6pm5.apps.googleusercontent.com';
 
 // Vite fires this when a preloaded chunk is missing (new deploy / dev server restarted).
 window.addEventListener('vite:preloadError', (event) => {
   if (reloadOnceForNewBuild()) event.preventDefault();
 });
 
+const app = (
+  <BrowserRouter>
+    <App />
+  </BrowserRouter>
+);
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary fullScreen>
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </GoogleOAuthProvider>
+    {GOOGLE_CLIENT_ID ? <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>{app}</GoogleOAuthProvider> : app}
   </ErrorBoundary>
 );

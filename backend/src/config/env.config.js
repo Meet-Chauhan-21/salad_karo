@@ -34,8 +34,8 @@ const validateEnv = () => {
             console.error("❌ JWT secrets must be at least 32 random characters in production. Generate with: node -e \"console.log(require('crypto').randomBytes(48).toString('hex'))\"");
             process.exit(1);
         }
-        const missing = ["CLOUDINARY_CLOUD_NAME", "RAZORPAY_KEY_ID", "RAZORPAY_WEBHOOK_SECRET"].filter((k) => !process.env[k]);
-        if (missing.length) console.warn(`⚠️  Not set: ${missing.join(", ")} — image uploads / online payments / payment webhooks will not work.`);
+        const missing = ["GOOGLE_CLIENT_ID", "CLOUDINARY_CLOUD_NAME", "RAZORPAY_KEY_ID", "RAZORPAY_WEBHOOK_SECRET"].filter((k) => !process.env[k]);
+        if (missing.length) console.warn(`⚠️  Not set: ${missing.join(", ")} — Google sign-in / image uploads / online payments / payment webhooks will not work.`);
     }
 };
 

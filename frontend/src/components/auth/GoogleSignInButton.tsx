@@ -3,6 +3,7 @@ import { GoogleLogin } from '@react-oauth/google';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth, AuthUser } from '@/contexts/AuthContext';
+import { GOOGLE_CLIENT_ID } from '@/lib/google';
 
 interface Props {
   onSuccess: (user: AuthUser, isNewUser?: boolean) => void;
@@ -14,7 +15,9 @@ interface Props {
  * One-click Google sign-in. The Google ID token is verified on the server and the user is
  * logged in (or created) in a single request — no extra "complete profile" step.
  */
-const GoogleSignInButton: React.FC<Props> = ({ onSuccess, text = 'continue_with', oneTap = true }) => {
+const GoogleSignInButton: React.FC<Props> = (props) => (GOOGLE_CLIENT_ID ? <GoogleButton {...props} /> : null);
+
+const GoogleButton: React.FC<Props> = ({ onSuccess, text = 'continue_with', oneTap = true }) => {
   const { googleLogin } = useAuth();
   const [busy, setBusy] = useState(false);
 

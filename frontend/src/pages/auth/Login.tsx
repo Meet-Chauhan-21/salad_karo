@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import Header from '@/components/layout/Header';
 import { useAuth, AuthUser } from '@/contexts/AuthContext';
 import GoogleSignInButton from '@/components/auth/GoogleSignInButton';
+import { GOOGLE_CLIENT_ID } from '@/lib/google';
 import { LOGO } from '@/components/common/Logo';
 
 export const postLoginPath = (user: AuthUser, from?: string) => {
@@ -85,7 +86,7 @@ const Login: React.FC = () => {
   return (
     <AuthShell title="Login" subtitle={<>or <Link to="/register" state={{ from }} className="font-bold text-brand-600">create an account</Link></>}>
       <GoogleSignInButton onSuccess={done} />
-      <OrDivider />
+      {GOOGLE_CLIENT_ID && <OrDivider />}
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div>
           <label htmlFor="login-email" className="field-label">Email</label>

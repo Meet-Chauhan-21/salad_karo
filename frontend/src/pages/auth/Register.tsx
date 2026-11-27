@@ -4,6 +4,7 @@ import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth, AuthUser } from '@/contexts/AuthContext';
 import GoogleSignInButton from '@/components/auth/GoogleSignInButton';
+import { GOOGLE_CLIENT_ID } from '@/lib/google';
 import { AuthShell, OrDivider, postLoginPath } from '@/pages/auth/Login';
 
 export const passwordChecks = (pw: string) => [
@@ -61,7 +62,7 @@ const Register: React.FC = () => {
   return (
     <AuthShell title="Sign up" subtitle={<>or <Link to="/login" state={{ from }} className="font-bold text-brand-600">login to your account</Link></>}>
       <GoogleSignInButton onSuccess={done} text="signup_with" oneTap={false} />
-      <OrDivider />
+      {GOOGLE_CLIENT_ID && <OrDivider />}
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div>
           <label htmlFor="rg-name" className="field-label">Full name</label>

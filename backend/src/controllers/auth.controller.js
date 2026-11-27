@@ -27,8 +27,9 @@ const BCRYPT_ROUNDS = 12;
 const MAX_FAILED_LOGINS = 8;
 const LOCK_MINUTES = 15;
 
-// Comma separated list allowed (web + android + ios client ids).
-const GOOGLE_CLIENT_IDS = (process.env.GOOGLE_CLIENT_ID || "318933593038-1tshushq39nspa53jarvs68hmf6a6pm5.apps.googleusercontent.com")
+// GOOGLE_CLIENT_ID from the environment (comma separated if you have several, e.g. "new-id,old-id" while switching).
+// It must be the same id the frontend uses (VITE_GOOGLE_CLIENT_ID).
+const GOOGLE_CLIENT_IDS = (process.env.GOOGLE_CLIENT_ID || "")
     .split(",")
     .map(s => s.trim())
     .filter(Boolean);
@@ -36,7 +37,7 @@ const GOOGLE_CLIENT_IDS = (process.env.GOOGLE_CLIENT_ID || "318933593038-1tshush
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_IDS[0]);
 
 // Pre-fetch Google's signing certs at boot so the first Google login is fast.
-googleClient.getFederatedSignonCertsAsync().catch(() => { /* retried lazily on first login */ });
+if (GOOGLE_CLIENT_IDS.length) googleClient.getFederatedSignonCertsAsync().catch(() => { /* retried lazily on first login */ });
 
 // A real bcrypt hash used to keep login timing constant when the email does not exist.
 const DUMMY_HASH = bcrypt.hashSync("dummy-password-for-timing", 10);
@@ -157,6 +158,9 @@ const login = async (req, res) => {
 
 const googleLogin = async (req, res) => {
     try {
+        if (!GOOGLE_CLIENT_IDS.length) {
+            return res.status(503).json({ message: "Google sign-in is not set up yet. Please use email and password.", success: false });
+        }
         const idToken = str(req.body?.credential || req.body?.token, 4096);
         if (!idToken) {
             return res.status(400).json({ message: "Google credential is required", success: false });
