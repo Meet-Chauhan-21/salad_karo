@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Plus, Pencil, Trash2, ArrowUp, ArrowDown, ExternalLink, Save, Image as ImageIcon, Megaphone, LayoutTemplate, Link2,
-  GalleryHorizontal, TicketPercent, Film, Eye, EyeOff, Lock, Phone,
+  GalleryHorizontal, TicketPercent, Film, Eye, EyeOff, Lock, Phone, Sparkles, Wand2, Smartphone,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -19,11 +19,21 @@ import { API_ENDPOINTS, ApiError, apiJson } from '@/lib/api';
 import { imgUrl, isGif, onImgError } from '@/lib/image';
 import type { HomeSectionKey, StoreSettings } from '@/hooks/useStoreSettings';
 import { DEFAULT_HOME_SECTIONS } from '@/hooks/useStoreSettings';
+import AnimatedBanner from '@/components/store/AnimatedBanner';
+import type { Banner, BannerAnimation, BannerTheme } from '@/hooks/useStorefront';
 
-type Placement = 'hero' | 'offer' | 'strip';
+type Placement = 'hero' | 'offer' | 'strip' | 'popup';
 
 interface AdminBanner {
   _id: string;
+  kind?: 'image' | 'animated';
+  theme?: BannerTheme;
+  animation?: BannerAnimation;
+  stickers?: string[];
+  badge?: string;
+  eyebrow?: string;
+  couponCode?: string;
+  updatedAt?: string;
   title: string;
   subtitle: string;
   image: string;
@@ -40,7 +50,20 @@ interface AdminBanner {
 
 type Storefront = Pick<StoreSettings,
   'announcement' | 'heroTitle' | 'heroSubtitle' | 'heroImage' | 'homeSections' | 'categoryImages' | 'socialLinks'
-  | 'storeDescription' | 'supportEmail' | 'supportPhone' | 'whatsappNumber'> & { storeAddress: string };
+  | 'storeDescription' | 'supportEmail' | 'supportPhone' | 'whatsappNumber' | 'splashEnabled' | 'splashTagline'> & { storeAddress: string };
+
+const THEMES: { key: BannerTheme; label: string }[] = [
+  { key: 'fresh', label: 'Fresh green' }, { key: 'sunrise', label: 'Sunrise' }, { key: 'berry', label: 'Berry' }, { key: 'ocean', label: 'Ocean' },
+  { key: 'mango', label: 'Mango' }, { key: 'festive', label: 'Festive' }, { key: 'midnight', label: 'Midnight' }, { key: 'mint', label: 'Mint' },
+];
+const ANIMATIONS: { value: BannerAnimation; label: string; hint: string }[] = [
+  { value: 'float', label: 'Float', hint: 'Stickers drift up and down' },
+  { value: 'bounce', label: 'Bounce', hint: 'Playful bouncing stickers' },
+  { value: 'orbit', label: 'Orbit', hint: 'Stickers circle around' },
+  { value: 'confetti', label: 'Confetti', hint: 'Celebration, festivals, launches' },
+  { value: 'rain', label: 'Rain', hint: 'Stickers falling like leaves' },
+];
+const STICKER_SUGGESTIONS = ['🥗', '🥑', '🥒', '🍅', '🥕', '🫑', '🥬', '🥦', '🍋', '🍓', '🥝', '🫐', '🍇', '🥚', '🫘', '🥜', '💪', '🔥', '✨', '🎉', '🛵', '⚡', '❤️', '🌿'];
 
 /** Footer fields only the owner (Super Admin) can change. */
 const FOOTER_KEYS = ['socialLinks', 'storeDescription', 'supportEmail', 'supportPhone', 'whatsappNumber', 'storeAddress'] as const;
@@ -57,7 +80,13 @@ const PLACEMENTS: { key: Placement; title: string; where: string; size: string; 
   { key: 'hero', title: 'Top slider', where: 'Big sliding banners at the very top of the home page.', size: 'Desktop 1600 × 500 px · phone 1080 × 608 px', aspect: 'aspect-[16/5]', icon: GalleryHorizontal },
   { key: 'offer', title: 'Offer cards', where: 'Cards in the “Offers for you” row, next to your coupons.', size: '1280 × 720 px (16:9)', aspect: 'aspect-[16/9]', icon: TicketPercent },
   { key: 'strip', title: 'Full-width banners & GIFs', where: 'Wide banners between sections. The first one shows after categories, the rest after Plans.', size: 'Any shape, 1600 px wide · GIFs welcome', aspect: 'aspect-[16/6]', icon: Film },
+  { key: 'popup', title: 'Welcome popup', where: 'Full-screen offer shown once per visit when someone opens the app (only the first live one).', size: 'Portrait 1080 × 1440 px (3:4)', aspect: 'aspect-[3/4] max-w-[240px]', icon: Smartphone },
 ];
+const PREVIEW_ASPECT: Record<Placement, string> = { hero: 'aspect-[16/9] sm:aspect-[16/5]', offer: 'aspect-[16/9] max-w-[340px]', strip: 'aspect-[16/7] sm:aspect-[16/4]', popup: 'aspect-[3/4] max-w-[260px]' };
+const toPreview = (b: Partial<AdminBanner> & { placement: Placement }): Banner => ({
+  _id: b._id || 'preview', kind: 'animated', title: b.title || 'Your headline here', subtitle: b.subtitle || '', image: '', mobileImage: '', link: '', ctaLabel: b.ctaLabel || '',
+  showText: false, theme: b.theme || 'fresh', animation: b.animation || 'float', stickers: b.stickers || [], badge: b.badge || '', eyebrow: b.eyebrow || '', couponCode: b.couponCode || '', placement: b.placement,
+});
 
 const LINK_SUGGESTIONS = ['/menu', '/membership', '/menu?focus=search', '/likes', '/profile?tab=orders'];
 
@@ -91,6 +120,8 @@ const pickStorefront = (s: StoreSettings): Storefront => ({
   supportPhone: s.supportPhone || '',
   whatsappNumber: s.whatsappNumber || '',
   storeAddress: s.storeAddress || '',
+  splashEnabled: s.splashEnabled !== false,
+  splashTagline: s.splashTagline || '',
 });
 
 /** Admin → Home page: banners, GIFs, announcement, hero text, sections, category photos, social links. */
@@ -211,13 +242,30 @@ const AdminStorefront: React.FC = () => {
   });
 
   const bannerCount = banners?.length ?? 0;
+  const [seeding, setSeeding] = useState(false);
+  const addStarter = async () => {
+    setSeeding(true);
+    try {
+      const res = await apiJson<{ message: string; added: number }>(API_ENDPOINTS.BANNERS_STARTER, { method: 'POST' });
+      toast.success(res.message);
+      await loadBanners();
+      refreshStore();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not add banners');
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   return (
     <>
       <PageHeader
         title="Home page"
         description="Banners, GIFs, offers and everything customers see first. Changes go live within a minute."
-        actions={<a href="/" target="_blank" rel="noopener" className="btn btn-secondary h-10 px-4 text-sm"><ExternalLink className="h-4 w-4" /> View home page</a>}
+        actions={<>
+          <Button variant="secondary" icon={Wand2} loading={seeding} onClick={addStarter}>Add ready-made animated banners</Button>
+          <a href="/" target="_blank" rel="noopener" className="btn btn-secondary h-10 px-4 text-sm"><ExternalLink className="h-4 w-4" /> View home page</a>
+        </>}
       />
 
       <Tabs
@@ -249,7 +297,7 @@ const AdminStorefront: React.FC = () => {
                     <EmptyState
                       icon={ImageIcon}
                       title="No banners here yet"
-                      description={pl.key === 'hero' ? 'Without slider banners the home page shows your brand hero (text + photos from “Top of page”).' : 'Upload an image or GIF to show it on the home page.'}
+                      description={pl.key === 'hero' ? 'Without slider banners the home page shows your brand hero (text + photos from “Top of page”).' : pl.key === 'popup' ? 'Add one to greet visitors with an offer when they open the app.' : 'Design an animated banner or upload an image / GIF.'}
                       action={<Button size="sm" variant="secondary" icon={Plus} onClick={() => setEditing({ placement: pl.key })}>Add banner</Button>}
                     />
                   ) : (
@@ -260,9 +308,14 @@ const AdminStorefront: React.FC = () => {
                             <button onClick={() => move(pl.key, b._id, -1)} disabled={i === 0} className="rounded p-1 text-ink-500 hover:bg-ink-100 disabled:opacity-25" aria-label="Move up"><ArrowUp className="h-4 w-4" /></button>
                             <button onClick={() => move(pl.key, b._id, 1)} disabled={i === list.length - 1} className="rounded p-1 text-ink-500 hover:bg-ink-100 disabled:opacity-25" aria-label="Move down"><ArrowDown className="h-4 w-4" /></button>
                           </div>
-                          <button onClick={() => setEditing({ banner: b, placement: b.placement })} className="relative w-28 shrink-0 overflow-hidden rounded-lg bg-ink-100 sm:w-44">
-                            <img src={imgUrl(b.image, 400)} alt="" onError={onImgError} className={`aspect-[16/9] w-full object-cover ${!b.isActive ? 'grayscale' : ''}`} />
-                            {isGif(b.image) && <span className="absolute left-1 top-1 rounded bg-ink-900/80 px-1 text-[10px] font-bold text-white">GIF</span>}
+                          <button onClick={() => setEditing({ banner: b, placement: b.placement })} className={`relative w-28 shrink-0 overflow-hidden rounded-lg bg-ink-100 sm:w-44 ${!b.isActive ? 'grayscale' : ''}`}>
+                            {b.kind === 'animated' ? (
+                              <AnimatedBanner banner={toPreview(b)} variant="offer" className="pointer-events-none aspect-[16/9] w-full" />
+                            ) : (
+                              <img src={imgUrl(b.image, 400)} alt="" onError={onImgError} className="aspect-[16/9] w-full object-cover" />
+                            )}
+                            {b.kind === 'animated' && <span className="absolute left-1 top-1 rounded bg-ink-900/80 px-1 text-[10px] font-bold text-white">ANIMATED</span>}
+                            {b.kind !== 'animated' && isGif(b.image) && <span className="absolute left-1 top-1 rounded bg-ink-900/80 px-1 text-[10px] font-bold text-white">GIF</span>}
                           </button>
                           <div className="min-w-0 flex-1">
                             <p className="flex flex-wrap items-center gap-2">
@@ -304,6 +357,11 @@ const AdminStorefront: React.FC = () => {
             {form.announcement.enabled && form.announcement.text && (
               <div className="mt-4 rounded-lg bg-ink-900 px-3 py-2 text-center text-[13px] font-semibold text-white">{form.announcement.text}</div>
             )}
+          </Panel>
+
+          <Panel title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-ink-500" /> App start screen</span>} description="Animated splash (logo, veggies, tagline) shown once per visit when the store opens.">
+            <ToggleRow label="Show the splash screen" checked={form.splashEnabled} onChange={(v) => set('splashEnabled', v)} />
+            <Field label="Tagline" hint="Empty = “Fresh salads in N minutes”" className="mt-2"><input className={inputCls} maxLength={80} value={form.splashTagline} onChange={(e) => set('splashTagline', e.target.value)} placeholder="Fresh salads in 35 minutes" /></Field>
           </Panel>
 
           <Panel title={<span className="flex items-center gap-2"><LayoutTemplate className="h-4 w-4 text-ink-500" /> Brand hero</span>} description="Shown at the top when there are no live slider banners.">
@@ -429,26 +487,41 @@ const OrderRow: React.FC<{ n: number; label: string; note: string; muted?: boole
 
 const BannerModal: React.FC<{ banner?: AdminBanner; placement: Placement; onClose: () => void; onSaved: (b: AdminBanner) => void }> = ({ banner, placement, onClose, onSaved }) => {
   const [f, setF] = useState(() => ({
+    kind: (banner?.kind || (banner ? 'image' : 'animated')) as 'image' | 'animated',
     placement: banner?.placement || placement,
     image: banner?.image || '',
     mobileImage: banner?.mobileImage || '',
     title: banner?.title || '',
     subtitle: banner?.subtitle || '',
-    ctaLabel: banner?.ctaLabel || '',
+    ctaLabel: banner?.ctaLabel ?? (banner ? '' : 'Order now'),
     showText: banner?.showText ?? false,
-    link: banner?.link || '',
+    link: banner?.link ?? (banner ? '' : '/menu'),
     isActive: banner?.isActive ?? true,
     endPreset: banner?.endsAt ? 'keep' : 'none',
+    theme: (banner?.theme || 'fresh') as BannerTheme,
+    animation: (banner?.animation || 'float') as BannerAnimation,
+    stickers: banner?.stickers?.length ? banner.stickers : ['🥗', '🥑', '🍅'],
+    badge: banner?.badge || '',
+    eyebrow: banner?.eyebrow || '',
+    couponCode: banner?.couponCode || '',
   }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [customSticker, setCustomSticker] = useState('');
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
   const pl = PLACEMENTS.find((p) => p.key === f.placement)!;
+  const animated = f.kind === 'animated';
+
+  const toggleSticker = (s: string) => setF((p) => {
+    if (p.stickers.includes(s)) return { ...p, stickers: p.stickers.filter((x) => x !== s) };
+    return p.stickers.length >= 4 ? p : { ...p, stickers: [...p.stickers, s] };
+  });
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!f.image) { setError('Upload the banner image or GIF'); return; }
+    if (!animated && !f.image) { setError('Upload the banner image or GIF'); return; }
+    if (animated && !f.title.trim()) { setError('Write a headline for the animated banner'); return; }
     if (f.link && !/^\/(?!\/)|^https:\/\//i.test(f.link)) { setError('Link must start with / (a page on your site) or https://'); return; }
     setSaving(true);
     try {
@@ -470,52 +543,117 @@ const BannerModal: React.FC<{ banner?: AdminBanner; placement: Placement; onClos
     <Modal
       as="form"
       onSubmit={submit}
-      size="lg"
+      size="xl"
       title={banner ? 'Edit banner' : 'Add banner'}
       description={pl.where}
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" loading={saving}>{banner ? 'Save banner' : 'Add banner'}</Button></>}
     >
       <div className="space-y-5">
-        <Field label="Where it shows">
-          <Select
-            ariaLabel="Placement"
-            value={f.placement}
-            onChange={(v) => set('placement', v as Placement)}
-            options={PLACEMENTS.map((p) => ({ value: p.key, label: p.title, hint: p.size }))}
-          />
-        </Field>
-
-        <div>
-          <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Image or GIF <span className="font-normal text-ink-400">· {pl.size}</span></p>
-          <ImageUpload kind="banners" value={f.image} onChange={(url) => set('image', url)} aspect={pl.aspect} />
-        </div>
-
-        {f.placement !== 'offer' && (
-          <div>
-            <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Phone version <span className="font-normal text-ink-400">· optional, used on screens under 768 px</span></p>
-            <ImageUpload kind="banners" value={f.mobileImage} onChange={(url) => set('mobileImage', url)} aspect="aspect-[16/9] max-w-[320px]" />
-          </div>
-        )}
-
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Title" hint="Also used as the image description"><input className={inputCls} maxLength={80} value={f.title} onChange={(e) => set('title', e.target.value)} placeholder="Monsoon special — 30% off" /></Field>
-          <Field label="Opens when tapped">
-            <ComboInput ariaLabel="Banner link" value={f.link} onChange={(v) => set('link', v)} suggestions={LINK_SUGGESTIONS} placeholder="/menu?category=Diet" maxLength={300} />
+          <Field label="Where it shows">
+            <Select
+              ariaLabel="Placement"
+              value={f.placement}
+              onChange={(v) => set('placement', v as Placement)}
+              options={PLACEMENTS.map((p) => ({ value: p.key, label: p.title, hint: p.size }))}
+            />
+          </Field>
+          <Field label="Banner type">
+            <div className="grid grid-cols-2 gap-2">
+              {([['animated', 'Animated', Sparkles], ['image', 'Picture / GIF', ImageIcon]] as const).map(([k, label, Icon]) => (
+                <button key={k} type="button" onClick={() => set('kind', k)} aria-pressed={f.kind === k}
+                  className={`flex h-10 items-center justify-center gap-2 rounded-lg border text-sm font-bold transition-colors ${f.kind === k ? 'border-brand-600 bg-brand-50 text-brand-800 ring-1 ring-brand-600' : 'border-ink-200 text-ink-600 hover:border-ink-300'}`}>
+                  <Icon className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
           </Field>
         </div>
 
-        <div className="rounded-xl border border-ink-200 px-4">
-          <ToggleRow label="Write text on the image" description="Turn off if the text is already part of your artwork." checked={f.showText} onChange={(v) => set('showText', v)} />
-          {f.showText && (
-            <div className="grid gap-4 pb-4 sm:grid-cols-2">
-              <Field label="Sub-text" className="sm:col-span-2"><input className={inputCls} maxLength={160} value={f.subtitle} onChange={(e) => set('subtitle', e.target.value)} placeholder="On all salads, today only" /></Field>
-              <Field label="Button label"><input className={inputCls} maxLength={30} value={f.ctaLabel} onChange={(e) => set('ctaLabel', e.target.value)} placeholder="Order now" /></Field>
+        {animated ? (
+          <>
+            {/* Live preview */}
+            <div>
+              <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Live preview</p>
+              <div className={`mx-auto overflow-hidden rounded-2xl ${PREVIEW_ASPECT[f.placement]}`}>
+                <AnimatedBanner banner={toPreview({ ...f, placement: f.placement })} variant={f.placement} className="h-full w-full" />
+              </div>
             </div>
-          )}
-        </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Colour theme</p>
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+                {THEMES.map((t) => (
+                  <button key={t.key} type="button" onClick={() => set('theme', t.key)} aria-pressed={f.theme === t.key} title={t.label}
+                    className={`ab ab-theme-${t.key} flex h-12 items-end rounded-lg p-1.5 text-left text-[10px] font-bold transition-transform ${f.theme === t.key ? 'scale-[1.04] ring-2 ring-ink-900 ring-offset-2' : 'hover:scale-[1.03]'}`}>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Animation"><Select ariaLabel="Animation" value={f.animation} onChange={(v) => set('animation', v as BannerAnimation)} options={ANIMATIONS} /></Field>
+              <Field label="Small line above the headline" hint="Optional"><input className={inputCls} maxLength={40} value={f.eyebrow} onChange={(e) => set('eyebrow', e.target.value)} placeholder="Fresh · Healthy · Fast" /></Field>
+              <Field label="Headline" className="sm:col-span-2"><input className={inputCls} maxLength={80} value={f.title} onChange={(e) => set('title', e.target.value)} placeholder="Fresh salads in 35 minutes" required /></Field>
+              <Field label="Sub-text" className="sm:col-span-2"><input className={inputCls} maxLength={160} value={f.subtitle} onChange={(e) => set('subtitle', e.target.value)} placeholder="Chopped and tossed only after you order" /></Field>
+              <Field label="Badge" hint="Optional, e.g. NEW / 50% OFF"><input className={inputCls} maxLength={24} value={f.badge} onChange={(e) => set('badge', e.target.value.toUpperCase())} /></Field>
+              <Field label="Button label"><input className={inputCls} maxLength={30} value={f.ctaLabel} onChange={(e) => set('ctaLabel', e.target.value)} placeholder="Order now" /></Field>
+              <Field label="Coupon code" hint="Optional — tapping the banner applies it at checkout"><input className={inputCls} maxLength={20} value={f.couponCode} onChange={(e) => set('couponCode', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} placeholder="WELCOME50" /></Field>
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Stickers <span className="font-normal text-ink-400">· pick up to 4 ({f.stickers.length}/4)</span></p>
+              <div className="flex flex-wrap gap-1.5">
+                {STICKER_SUGGESTIONS.map((s) => {
+                  const on = f.stickers.includes(s);
+                  return (
+                    <button key={s} type="button" onClick={() => toggleSticker(s)} aria-pressed={on}
+                      className={`flex h-10 w-10 items-center justify-center rounded-lg border text-xl transition-all ${on ? 'border-brand-600 bg-brand-50 ring-1 ring-brand-600' : 'border-ink-200 hover:border-ink-300'} ${!on && f.stickers.length >= 4 ? 'opacity-40' : ''}`}>
+                      {s}
+                    </button>
+                  );
+                })}
+                <span className="flex items-center gap-1">
+                  <input className={`${inputCls} w-24`} value={customSticker} onChange={(e) => setCustomSticker(e.target.value.slice(0, 8))} placeholder="Other 🙂" aria-label="Custom emoji" />
+                  <Button size="sm" variant="secondary" onClick={() => { const s = customSticker.trim(); if (s) { toggleSticker(s); setCustomSticker(''); } }}>Add</Button>
+                </span>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Image or GIF <span className="font-normal text-ink-400">· {pl.size}</span></p>
+              <ImageUpload kind="banners" value={f.image} onChange={(url) => set('image', url)} aspect={pl.aspect} />
+            </div>
+
+            {f.placement !== 'offer' && f.placement !== 'popup' && (
+              <div>
+                <p className="mb-1.5 text-[13px] font-semibold text-ink-700">Phone version <span className="font-normal text-ink-400">· optional, used on screens under 768 px</span></p>
+                <ImageUpload kind="banners" value={f.mobileImage} onChange={(url) => set('mobileImage', url)} aspect="aspect-[16/9] max-w-[320px]" />
+              </div>
+            )}
+
+            <Field label="Title" hint="Also used as the image description"><input className={inputCls} maxLength={80} value={f.title} onChange={(e) => set('title', e.target.value)} placeholder="Monsoon special — 30% off" /></Field>
+
+            <div className="rounded-xl border border-ink-200 px-4">
+              <ToggleRow label="Write text on the image" description="Turn off if the text is already part of your artwork." checked={f.showText} onChange={(v) => set('showText', v)} />
+              {f.showText && (
+                <div className="grid gap-4 pb-4 sm:grid-cols-2">
+                  <Field label="Sub-text" className="sm:col-span-2"><input className={inputCls} maxLength={160} value={f.subtitle} onChange={(e) => set('subtitle', e.target.value)} placeholder="On all salads, today only" /></Field>
+                  <Field label="Button label"><input className={inputCls} maxLength={30} value={f.ctaLabel} onChange={(e) => set('ctaLabel', e.target.value)} placeholder="Order now" /></Field>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Opens when tapped">
+            <ComboInput ariaLabel="Banner link" value={f.link} onChange={(v) => set('link', v)} suggestions={LINK_SUGGESTIONS} placeholder="/menu?category=Diet" maxLength={300} />
+          </Field>
           <Field label="Show">
             <Select ariaLabel="Show until" value={f.endPreset} onChange={(v) => set('endPreset', v)} options={endOptions(banner?.endsAt)} />
           </Field>

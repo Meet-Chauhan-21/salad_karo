@@ -115,7 +115,7 @@ const AdminProfile: React.FC = () => {
             {profile?.name || '…'}
             <Badge color="green"><ShieldCheck className="h-3 w-3" /> {roleName}</Badge>
           </p>
-          <p className="truncate text-sm text-ink-500">{profile?.email}</p>
+          <p className="truncate text-sm text-ink-500">{profile?.email || (profile?.phone ? `+91 ${profile.phone}` : '')}</p>
         </div>
         <div className="grid grid-cols-2 gap-4 text-xs text-ink-500 sm:text-right">
           <div><p className="font-semibold text-ink-700">Member since</p>{formatDate(profile?.createdAt)}</div>

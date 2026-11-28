@@ -62,12 +62,12 @@ const ensureAuthenticated = async (req, res, next) => {
 };
 
 /** Role check uses the DATABASE role, never the role claim inside the token. */
-const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', kitchen: 'Kitchen partner' };
+const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', kitchen: 'Kitchen partner', delivery: 'Delivery partner' };
 
 const requireRoles = (...roles) => (req, res, next) => {
     ensureAuthenticated(req, res, () => {
         if (!roles.includes(req.user.role)) {
-            const label = roles.length === 1 ? ROLE_LABEL[roles[0]] : roles.includes('kitchen') ? 'Staff' : 'Admin';
+            const label = roles.length === 1 ? ROLE_LABEL[roles[0]] : (roles.includes('kitchen') || roles.includes('delivery')) ? 'Staff' : 'Admin';
             return res.status(403).json({ message: `Forbidden, ${label} access required`, code: "FORBIDDEN", success: false });
         }
         if (req.user.role === 'kitchen') {
@@ -88,6 +88,10 @@ const ensureSuperAdmin = requireRoles('super_admin');
 const ensureKitchen = requireRoles('kitchen');
 /** Anyone who works on orders: kitchens, managers and the owner. */
 const ensureStaff = requireRoles('kitchen', 'admin', 'super_admin');
+/** Delivery partner (rider) logins only. */
+const ensureRider = requireRoles('delivery');
+/** Everyone who can open the panel (own profile, password): staff + riders. */
+const ensurePanel = requireRoles('kitchen', 'delivery', 'admin', 'super_admin');
 
 module.exports = {
     ensureAuthenticated,
@@ -95,5 +99,7 @@ module.exports = {
     ensureSuperAdmin,
     ensureKitchen,
     ensureStaff,
+    ensureRider,
+    ensurePanel,
     normalizeRole
 };

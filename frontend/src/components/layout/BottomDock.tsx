@@ -8,7 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import CartBar from '@/components/store/CartBar';
 
 // Pages with their own bottom action bar, or where the dock would be in the way.
-const NO_DOCK = ['/cart', '/checkout', '/login', '/register', '/admin', '/orders/', '/salad/'];
+const NO_DOCK = ['/cart', '/checkout', '/login', '/register', '/staff', '/admin', '/orders/', '/salad/'];
 const NO_CART_BAR = ['/profile'];
 
 const TABS = [

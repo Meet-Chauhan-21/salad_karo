@@ -17,7 +17,7 @@ const navItem = ({ isActive }: { isActive: boolean }) =>
  */
 const Header: React.FC = () => {
   const { getCartItemsCount } = useCart();
-  const { isLoggedIn, user, isStaff, isKitchen } = useAuth();
+  const { isLoggedIn, user, isStaff, isKitchen, isRider } = useAuth();
   const navigate = useNavigate();
   const count = getCartItemsCount();
   const [scrolled, setScrolled] = useState(false);
@@ -31,8 +31,8 @@ const Header: React.FC = () => {
 
   const firstName = user?.name?.split(' ')[0] || 'Account';
   const initial = (user?.name || user?.email || '?').charAt(0).toUpperCase();
-  const panelPath = isKitchen ? '/admin/orders' : '/admin/dashboard';
-  const panelLabel = isKitchen ? 'Kitchen panel' : 'Admin panel';
+  const panelPath = isRider ? '/admin/deliveries' : isKitchen ? '/admin/orders' : '/admin/dashboard';
+  const panelLabel = isRider ? 'My deliveries' : isKitchen ? 'Kitchen panel' : 'Admin panel';
 
   return (
     <>
@@ -68,7 +68,7 @@ const Header: React.FC = () => {
       <div className="flex h-[60px] items-center gap-3 px-4 md:hidden">
         {isStaff ? <Link to="/" aria-label="Salad Karo home"><Logo size={34} /></Link> : <div className="min-w-0 flex-1"><LocationChip variant="mobile" /></div>}
         <div className={`flex shrink-0 items-center gap-1 ${isStaff ? 'ml-auto' : ''}`}>
-          {isStaff && <Link to={panelPath} className="btn btn-sm btn-secondary">{isKitchen ? 'Kitchen' : 'Admin'}</Link>}
+          {isStaff && <Link to={panelPath} className="btn btn-sm btn-secondary">{isRider ? 'Deliveries' : isKitchen ? 'Kitchen' : 'Admin'}</Link>}
           <Link to="/cart" className="relative flex h-10 w-10 items-center justify-center rounded-full text-ink-800" aria-label={`Cart, ${count} items`}>
             <ShoppingBag className="h-[22px] w-[22px]" />
             {count > 0 && <span className="absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-brand-600 px-1 text-[11px] font-bold text-white">{count}</span>}

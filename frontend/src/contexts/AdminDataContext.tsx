@@ -40,6 +40,16 @@ export interface AdminOrder {
   kitchenAssignedAt?: string;
   kitchenDistanceKm?: number;
   kitchenLog?: { kitchenName?: string; action: string; by?: string; at: string }[];
+  /** Delivery partner */
+  rider?: string | null;
+  riderName?: string;
+  riderPhone?: string;
+  riderAssignedAt?: string;
+  pickedUpAt?: string;
+  riderEarning?: number;
+  riderDistanceKm?: number;
+  riderLocation?: { lat: number; lng: number; at: string };
+  riderLog?: { riderName?: string; action: string; by?: string; at: string }[];
 }
 
 export interface AdminSalad {

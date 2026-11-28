@@ -11,13 +11,24 @@ const { autoAssignKitchen, setKitchen } = require("../services/kitchen.service")
 const { evaluateCoupon } = require("../services/coupon.service");
 const { storeStatus } = require("../utils/hours.utils");
 const { str, toNumberOrNull, isObjectId, normalizePhone, isValidPhone } = require("../utils/validate.utils");
+const { actorLabel, ownOrdersFilter, isOrderOwner } = require("../utils/actor.utils");
+const { generateDeliveryOtp, riderEarningFor, releaseRider } = require("../services/delivery.service");
+const { applyOrderRating } = require("../services/review.service");
 
 const ORDER_STATUSES = OrderModel.ORDER_STATUSES;
-const ADMIN_SETTABLE_STATUSES = ['Placed', 'Confirmed', 'Preparing', 'Out for Delivery', 'Delivered', 'Cancelled', 'Processing'];
+const ADMIN_SETTABLE_STATUSES = ['Placed', 'Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered', 'Cancelled', 'Processing'];
 // Kitchen partners move their own orders forward; cancelling is left to the owner / managers.
-const KITCHEN_SETTABLE_STATUSES = ['Confirmed', 'Preparing', 'Out for Delivery', 'Delivered'];
-// Fields customers never need to see
-const CUSTOMER_HIDDEN_FIELDS = '-razorpaySignature -kitchenLog -rejectedKitchens -kitchenDistanceKm -refundError';
+const KITCHEN_SETTABLE_STATUSES = ['Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered'];
+// Fields customers never need to see (the delivery OTP is select:false and added back only for the customer)
+const CUSTOMER_HIDDEN_FIELDS = '-razorpaySignature -kitchenLog -rejectedKitchens -kitchenDistanceKm -refundError -riderLog -riderEarning -riderDistanceKm +deliveryOtp';
+// Statuses during which the customer needs to see the delivery OTP
+const OTP_VISIBLE_STATUSES = ['Placed', 'Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Processing'];
+/** Customers see their delivery code only while the order is on its way. */
+const customerView = (o) => {
+    if (!o) return o;
+    if (!OTP_VISIBLE_STATUSES.includes(o.status)) delete o.deliveryOtp;
+    return o;
+};
 const isStoreAdmin = (role) => role === 'admin' || role === 'super_admin';
 const MAX_QTY_PER_ITEM = 20;
 const MAX_LINES = 30;
@@ -192,7 +203,7 @@ const buildPricedOrder = async (user, body, settings, options = {}) => {
     return {
         order: {
             userId: user._id,
-            userEmail: user.email,
+            userEmail: user.email || '',
             userName: user.name || 'User',
             userPhone: phone,
             userAddress: addressText,
@@ -369,6 +380,7 @@ const createOrder = async (req, res) => {
             paymentMethod: 'COD',
             paymentStatus: 'Pending',
             status: 'Placed',
+            deliveryOtp: generateDeliveryOtp(),
             statusHistory: [{ status: 'Placed', by: 'customer' }]
         });
 
@@ -380,7 +392,8 @@ const createOrder = async (req, res) => {
             await UserModel.updateOne({ _id: req.dbUser._id }, { $set: { phone: built.order.userPhone } });
         }
 
-        res.status(201).json({ success: true, message: "Order placed successfully", order });
+        const view = await OrderModel.findById(order._id).select(CUSTOMER_HIDDEN_FIELDS).lean();
+        res.status(201).json({ success: true, message: "Order placed successfully", order: customerView(view) });
     } catch (err) {
         console.error("Order creation error:", err);
         res.status(500).json({ success: false, message: "Internal server error" });
@@ -426,6 +439,7 @@ const createRazorpayOrder = async (req, res) => {
             paymentStatus: 'Pending',
             status: 'Pending Payment',
             razorpayOrderId: rzpOrderId,
+            deliveryOtp: generateDeliveryOtp(),
             statusHistory: [{ status: 'Pending Payment', by: 'customer' }]
         });
 
@@ -462,7 +476,8 @@ const verifyRazorpayPayment = async (req, res) => {
 
         // Idempotent: already verified
         if (order.paymentStatus === 'Paid') {
-            return res.status(200).json({ success: true, message: "Payment already verified", order });
+            const view = await OrderModel.findById(order._id).select(CUSTOMER_HIDDEN_FIELDS).lean();
+            return res.status(200).json({ success: true, message: "Payment already verified", order: customerView(view) });
         }
 
         let valid = false;
@@ -503,7 +518,8 @@ const verifyRazorpayPayment = async (req, res) => {
             await UserModel.updateOne({ _id: req.dbUser._id }, { $set: { phone: placed.userPhone } });
         }
 
-        res.status(200).json({ success: true, message: "Payment verified and order placed!", order: placed });
+        const view = await OrderModel.findById(placed._id).select(CUSTOMER_HIDDEN_FIELDS).lean();
+        res.status(200).json({ success: true, message: "Payment verified and order placed!", order: customerView(view) });
     } catch (error) {
         console.error("Verify payment error:", error);
         res.status(500).json({ success: false, message: "Payment verification error. Contact support if money was deducted." });
@@ -531,11 +547,11 @@ const cancelPendingPayment = async (req, res) => {
 const getMyOrders = async (req, res) => {
     try {
         const orders = await OrderModel.find({
-            $or: [{ userId: req.dbUser._id }, { userEmail: req.dbUser.email }],
+            ...ownOrdersFilter(req.dbUser),
             status: { $ne: 'Pending Payment' }
         }).sort({ orderDate: -1 }).limit(100).select(CUSTOMER_HIDDEN_FIELDS).lean();
 
-        res.status(200).json({ success: true, message: "Orders fetched successfully", orders });
+        res.status(200).json({ success: true, message: "Orders fetched successfully", orders: orders.map(customerView) });
     } catch (err) {
         console.error("Fetch orders error:", err);
         res.status(500).json({ success: false, message: "Internal server error" });
@@ -544,7 +560,7 @@ const getMyOrders = async (req, res) => {
 
 /** Legacy route /orders/user/:email — only returns the caller's own orders. */
 const getUserOrders = async (req, res) => {
-    if (req.params.email && String(req.params.email).toLowerCase() !== req.dbUser.email && !['admin', 'super_admin'].includes(req.user.role)) {
+    if (req.params.email && String(req.params.email).toLowerCase() !== (req.dbUser.email || '') && !['admin', 'super_admin'].includes(req.user.role)) {
         return res.status(403).json({ success: false, message: "You can only view your own orders" });
     }
     return getMyOrders(req, res);
@@ -554,13 +570,19 @@ const getOrderById = async (req, res) => {
     try {
         const { orderId } = req.params;
         if (!isObjectId(orderId)) return res.status(400).json({ success: false, message: "Invalid order id" });
-        const order = await OrderModel.findById(orderId).select('-razorpaySignature').lean();
+        const order = await OrderModel.findById(orderId).select('-razorpaySignature +deliveryOtp').lean();
         const isAdmin = isStoreAdmin(req.user.role);
         const isKitchen = req.user.role === 'kitchen' && order && String(order.kitchen || '') === String(req.dbUser.kitchen || '');
-        const isOwner = order && (String(order.userId) === String(req.dbUser._id) || order.userEmail === req.dbUser.email);
-        if (!order || (!isOwner && !isAdmin && !isKitchen)) return res.status(404).json({ success: false, message: "Order not found" });
-        if (!isAdmin && !isKitchen) {
+        const isRider = req.user.role === 'delivery' && order && String(order.rider || '') === String(req.dbUser._id);
+        const isOwner = isOrderOwner(order, req.dbUser);
+        if (!order || (!isOwner && !isAdmin && !isKitchen && !isRider)) return res.status(404).json({ success: false, message: "Order not found" });
+        if (isOwner && !isAdmin && !isKitchen && !isRider) {
             delete order.kitchenLog; delete order.rejectedKitchens; delete order.kitchenDistanceKm; delete order.refundError;
+            delete order.riderLog; delete order.riderEarning; delete order.riderDistanceKm;
+            customerView(order);
+        } else {
+            // The door code is the customer's secret: staff and riders never receive it
+            delete order.deliveryOtp;
         }
         res.status(200).json({ success: true, order });
     } catch (err) {
@@ -575,7 +597,7 @@ const cancelMyOrder = async (req, res) => {
         const { orderId } = req.params;
         if (!isObjectId(orderId)) return res.status(400).json({ success: false, message: "Invalid order id" });
         const order = await OrderModel.findById(orderId);
-        if (!order || (String(order.userId) !== String(req.dbUser._id) && order.userEmail !== req.dbUser.email)) {
+        if (!isOrderOwner(order, req.dbUser)) {
             return res.status(404).json({ success: false, message: "Order not found" });
         }
         if (!['Placed', 'Processing'].includes(order.status)) {
@@ -589,7 +611,7 @@ const cancelMyOrder = async (req, res) => {
             ? `Order cancelled. Refund of ₹${order.total} started — it reaches your account in 5–7 working days.`
             : refund.skipped ? "Order cancelled" : "Order cancelled. Our team will process your refund shortly.";
         const view = await OrderModel.findById(order._id).select(CUSTOMER_HIDDEN_FIELDS).lean();
-        res.status(200).json({ success: true, message, order: view });
+        res.status(200).json({ success: true, message, order: customerView(view) });
     } catch (err) {
         console.error("Cancel order error:", err);
         res.status(500).json({ success: false, message: "Internal server error" });
@@ -617,7 +639,10 @@ const getAllOrders = async (req, res) => {
             filter.kitchen = req.query.kitchen;
         }
 
-        const select = req.user.role === 'kitchen' ? '-razorpaySignature -rejectedKitchens' : '-razorpaySignature';
+        if (req.query?.rider === 'none') filter.rider = null;
+        else if (isObjectId(req.query?.rider) && req.user.role !== 'kitchen') filter.rider = req.query.rider;
+
+        const select = req.user.role === 'kitchen' ? '-razorpaySignature -rejectedKitchens -riderEarning' : '-razorpaySignature';
         const orders = await OrderModel.find(filter).sort({ orderDate: -1 }).limit(2000).select(select).lean();
 
         const result = orders.map(o => ({
@@ -658,6 +683,10 @@ const updateOrderStatus = async (req, res) => {
             if (String(order.kitchen || '') !== String(req.dbUser.kitchen)) {
                 return res.status(404).json({ success: false, message: "Order not found" });
             }
+            // Once a delivery partner has the order, pickup and delivery are confirmed from the rider's app
+            if (order.rider && ['Out for Delivery', 'Delivered'].includes(status) && status !== order.status) {
+                return res.status(400).json({ success: false, message: `${order.riderName || 'The delivery partner'} will mark this order picked up and delivered` });
+            }
             if (['Delivered', 'Cancelled'].includes(order.status) && status && status !== order.status) {
                 return res.status(400).json({ success: false, message: `This order is already ${order.status.toLowerCase()}` });
             }
@@ -672,12 +701,21 @@ const updateOrderStatus = async (req, res) => {
         let refund = null;
         if (status && status !== order.status) {
             order.status = status;
-            order.statusHistory.push({ status, by: isKitchen ? `${order.kitchenName || 'kitchen'} (${req.dbUser.email})` : req.dbUser.email });
+            order.statusHistory.push({ status, by: isKitchen ? `${order.kitchenName || 'kitchen'} (${actorLabel(req.dbUser)})` : actorLabel(req.dbUser) });
+            if (status === 'Out for Delivery' && !order.pickedUpAt) order.pickedUpAt = new Date();
             if (status === 'Delivered') {
                 order.deliveryDate = new Date();
                 if (order.paymentMethod === 'COD') order.paymentStatus = 'Paid';
+                if (order.rider) {
+                    const settings = await SettingsModel.getSettings();
+                    order.riderEarning = riderEarningFor(order, settings);
+                    order.riderLog.push({ rider: order.rider, riderName: order.riderName, action: 'delivered', by: actorLabel(req.dbUser) });
+                }
             }
-            if (status === 'Cancelled') refund = await refundOrderPayment(order);
+            if (status === 'Cancelled') {
+                refund = await refundOrderPayment(order);
+                order.riderEarning = 0;
+            }
         }
         // Online payment status is owned by Razorpay (verify / webhook / refund); only cash can be marked by hand
         if (paymentStatus && !(order.paymentMethod === 'Razorpay' && paymentStatus !== order.paymentStatus)) order.paymentStatus = paymentStatus;
@@ -719,8 +757,10 @@ const assignOrderKitchen = async (req, res) => {
         const lat = order.deliveryLocation?.lat;
         const lng = order.deliveryLocation?.lng;
         const distanceKm = kitchen && kitchen.lat != null && lat != null ? haversineKm(kitchen.lat, kitchen.lng, lat, lng) : undefined;
-        setKitchen(order, kitchen, { by: req.dbUser.email, distanceKm });
+        setKitchen(order, kitchen, { by: actorLabel(req.dbUser), distanceKm });
         if (kitchen) order.rejectedKitchens = (order.rejectedKitchens || []).filter((id) => String(id) !== String(kitchen._id));
+        // The rider was going to the old kitchen
+        if (order.rider && !order.pickedUpAt) releaseRider(order, { by: actorLabel(req.dbUser), action: 'unassigned' });
         await order.save();
 
         res.status(200).json({ success: true, message: kitchen ? `Sent to ${kitchen.name}` : "Order moved to Unassigned", order });
@@ -749,7 +789,8 @@ const rejectOrder = async (req, res) => {
         const reason = str(req.body?.reason, 120);
         const rejectedName = order.kitchenName;
         order.rejectedKitchens = [...(order.rejectedKitchens || []), order.kitchen];
-        order.kitchenLog.push({ kitchen: order.kitchen, kitchenName: rejectedName, action: 'rejected', by: `${req.dbUser.email}${reason ? ` — ${reason}` : ''}` });
+        order.kitchenLog.push({ kitchen: order.kitchen, kitchenName: rejectedName, action: 'rejected', by: `${actorLabel(req.dbUser)}${reason ? ` — ${reason}` : ''}` });
+        if (order.rider) releaseRider(order, { by: 'system', action: 'unassigned' });
         order.kitchen = null;
         order.kitchenName = '';
         order.kitchenAssignedAt = undefined;
@@ -791,7 +832,7 @@ const retryRefund = async (req, res) => {
 /*  Bulk actions (Orders → List → select with checkboxes)              */
 /* ------------------------------------------------------------------ */
 
-const BULK_STATUSES = ['Confirmed', 'Preparing', 'Out for Delivery', 'Delivered', 'Cancelled'];
+const BULK_STATUSES = ['Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered', 'Cancelled'];
 // Closed orders; anything else is "live" (still on a kitchen's board) and gets an extra warning before deleting.
 const DELETABLE_STATUSES = ['Delivered', 'Cancelled', 'Pending Payment'];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -805,7 +846,7 @@ const bulkOrders = async (req, res) => {
         const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter(isObjectId))].slice(0, 500) : [];
         const action = str(req.body?.action, 20);
         if (!ids.length) return res.status(400).json({ success: false, message: "Select at least one order" });
-        const by = req.dbUser.email;
+        const by = actorLabel(req.dbUser);
 
         if (action === 'delete') {
             // The owner can delete any order (e.g. clearing test orders). The panel warns before live ones go.
@@ -829,6 +870,7 @@ const bulkOrders = async (req, res) => {
         let refundFailed = 0;
 
         if (action === 'status') {
+            let bulkSettings = null;
             const status = str(req.body?.status, 30);
             if (!BULK_STATUSES.includes(status)) return res.status(400).json({ success: false, message: "Choose a valid status" });
             for (const order of orders) {
@@ -836,11 +878,17 @@ const bulkOrders = async (req, res) => {
                 if (order.status === 'Pending Payment' || ['Delivered', 'Cancelled'].includes(order.status)) { skipped++; continue; }
                 order.status = status;
                 order.statusHistory.push({ status, by });
+                if (status === 'Out for Delivery' && !order.pickedUpAt) order.pickedUpAt = new Date();
                 if (status === 'Delivered') {
                     order.deliveryDate = new Date();
                     if (order.paymentMethod === 'COD') order.paymentStatus = 'Paid';
+                    if (order.rider) {
+                        bulkSettings = bulkSettings || await SettingsModel.getSettings();
+                        order.riderEarning = riderEarningFor(order, bulkSettings);
+                    }
                 }
                 if (status === 'Cancelled') {
+                    order.riderEarning = 0;
                     const r = await refundOrderPayment(order);
                     if (r.refunded) refunded++;
                     if (r.error) refundFailed++;
@@ -873,6 +921,7 @@ const bulkOrders = async (req, res) => {
                 const distanceKm = kitchen && kitchen.lat != null && lat != null ? haversineKm(kitchen.lat, kitchen.lng, lat, lng) : undefined;
                 setKitchen(order, kitchen, { by, distanceKm });
                 if (kitchen) order.rejectedKitchens = (order.rejectedKitchens || []).filter((id) => String(id) !== String(kitchen._id));
+                if (order.rider && !order.pickedUpAt) releaseRider(order, { by, action: 'unassigned' });
                 await order.save();
                 changed++;
             }
@@ -895,8 +944,9 @@ const bulkOrders = async (req, res) => {
 };
 
 /**
- * Customer rates a delivered order (1–5 stars, once). Every salad in the order gets the rating
- * folded into its average, so menu ratings come from real customers.
+ * Customer rates a delivered order (1–5 stars, once). Each salad in the order also gets these stars
+ * as a stars-only review (unless the customer reviewed that salad themselves), so menu ratings come
+ * from real customers.
  */
 const rateOrder = async (req, res) => {
     try {
@@ -913,19 +963,16 @@ const rateOrder = async (req, res) => {
         order.rating = { stars, comment: str(req.body?.comment, 300), at: new Date() };
         await order.save();
 
-        const saladIds = [...new Set(order.items.filter((i) => i.itemType !== 'membership' && i.productId).map((i) => String(i.productId)))];
-        if (saladIds.length) {
-            const salads = await SaladModel.find({ _id: { $in: saladIds } }).select('rating reviews').lean();
-            await SaladModel.bulkWrite(salads.map((s) => {
-                const count = Math.max(0, s.reviews || 0);
-                const avg = count ? (Number(s.rating) || 0) : 0;
-                const next = Math.round(((avg * count + stars) / (count + 1)) * 10) / 10;
-                return { updateOne: { filter: { _id: s._id }, update: { $set: { rating: next, reviews: count + 1 } } } };
-            }));
+        const saladIds = order.items.filter((i) => i.itemType !== 'membership' && i.productId).map((i) => String(i.productId));
+        try {
+            await applyOrderRating({ userId: req.dbUser._id, userName: req.dbUser.name, orderId: order._id, stars, saladIds, at: order.rating.at });
+        } catch (e) {
+            // The order rating itself is saved; salad ratings catch up on the next review of that salad
+            console.error("Apply order rating to salads failed:", e);
         }
 
         const view = await OrderModel.findById(order._id).select(CUSTOMER_HIDDEN_FIELDS).lean();
-        res.status(200).json({ success: true, message: "Thanks for rating your order!", order: view });
+        res.status(200).json({ success: true, message: "Thanks for rating your order!", order: customerView(view) });
     } catch (err) {
         console.error("Rate order error:", err);
         res.status(500).json({ success: false, message: "Internal server error" });
@@ -950,5 +997,6 @@ module.exports = {
     updateOrderStatus,
     assignOrderKitchen,
     rejectOrder,
+    refundOrderPayment,
     ORDER_STATUSES
 };

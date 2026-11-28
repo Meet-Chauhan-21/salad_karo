@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
 import SaladCard from '@/components/store/SaladCard';
+import SaladReviews from '@/components/store/SaladReviews';
 import { BestsellerTag, Price, RatingPill, Rail, SectionHeading } from '@/components/store/bits';
 import { QtyStepper, VegMark } from '@/components/store/QtyStepper';
 import { useCart, MAX_QTY_PER_ITEM } from '@/contexts/CartContext';
@@ -210,7 +211,10 @@ const SaladDetail: React.FC = () => {
               </div>
             </div>
             <div className="mt-2 flex items-center gap-2 text-sm text-ink-500">
-              <RatingPill rating={product.rating} reviews={product.reviews} showCount />
+              <a href="#reviews" className="inline-flex items-center gap-1.5 rounded-md hover:opacity-80" aria-label="See ratings and reviews">
+                <RatingPill rating={product.rating} reviews={product.reviews} showCount />
+                {product.reviews > 0 && <span className="text-xs font-semibold text-ink-600 underline decoration-ink-300 underline-offset-2">Reviews</span>}
+              </a>
               <span>·</span>
               <span>{product.category || 'Salad'}</span>
             </div>
@@ -281,6 +285,8 @@ const SaladDetail: React.FC = () => {
             )}
           </div>
         </div>
+
+        <SaladReviews saladId={product.id} className="mt-10 border-t-8 border-ink-100 px-4 pt-8 md:mt-14 md:border-t md:border-ink-200 md:px-0" />
 
         {related.length > 0 && (
           <section className="mt-10 border-t-8 border-ink-100 px-4 pb-10 pt-8 md:mt-14 md:border-t md:border-ink-200 md:px-0">

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Search, UploadCloud, X, Star, Salad as SaladIcon, ArrowLeft, ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAdminData, AdminSalad } from '@/contexts/AdminDataContext';
@@ -183,7 +184,7 @@ const SaladModal: React.FC<{
 }> = ({ salad, categories, onClose, onSave, onDelete }) => {
   const [f, setF] = useState<Partial<AdminSalad>>(() => salad
     ? { ...salad, ingredients: Array.isArray(salad.ingredients) ? salad.ingredients.join(', ') : salad.ingredients || '', images: salad.images?.length ? salad.images : salad.image ? [salad.image] : [] }
-    : { name: '', description: '', price: undefined, originalPrice: undefined, image: '', images: [], rating: 5, reviews: 0, badge: '', category: 'Classic', isActive: true, ingredients: '' });
+    : { name: '', description: '', price: undefined, originalPrice: undefined, image: '', images: [], rating: 0, reviews: 0, badge: '', category: 'Classic', isActive: true, ingredients: '' });
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -283,9 +284,12 @@ const SaladModal: React.FC<{
             </Field>
             <Field label="Selling price (₹)"><input type="number" min={1} className={inputCls} value={f.price ?? ''} onChange={(e) => set('price', e.target.value === '' ? undefined : Number(e.target.value))} required /></Field>
             <Field label="MRP (₹)" hint="Optional — shows a discount"><input type="number" min={0} className={inputCls} value={f.originalPrice || ''} onChange={(e) => set('originalPrice', e.target.value === '' ? undefined : Number(e.target.value))} /></Field>
-            <Field label="Rating (0–5)"><input type="number" min={0} max={5} step={0.1} className={inputCls} value={f.rating ?? ''} onChange={(e) => set('rating', Number(e.target.value))} /></Field>
-            <Field label="No. of ratings"><input type="number" min={0} className={inputCls} value={f.reviews ?? ''} onChange={(e) => set('reviews', Number(e.target.value))} /></Field>
           </div>
+          <p className="flex items-center gap-1.5 rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-600">
+            <Star className="h-3.5 w-3.5 shrink-0 fill-rating text-rating" />
+            {f.reviews ? <>Rated <b className="text-ink-900">{Number(f.rating || 0).toFixed(1)}</b> from {f.reviews} customer rating{f.reviews > 1 ? 's' : ''}.</> : 'No ratings yet.'}
+            {' '}The rating comes only from customer reviews — see <Link to="/admin/reviews" className="font-semibold text-brand-700 hover:underline">Reviews</Link>.
+          </p>
 
           <div className="border-t border-ink-200 pt-4">
             <p className="text-[13px] font-semibold text-ink-700">Ingredients & nutrition <span className="font-normal text-ink-400">— optional, shown on the salad page</span></p>

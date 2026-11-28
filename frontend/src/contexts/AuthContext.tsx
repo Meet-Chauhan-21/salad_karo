@@ -16,25 +16,30 @@ export interface SavedAddress {
   isDefault?: boolean;
 }
 
-/** user = customer · kitchen = partner kitchen login · admin = store manager · super_admin = platform owner */
-export type UserRole = 'user' | 'kitchen' | 'admin' | 'super_admin';
+/** user = customer · kitchen = partner kitchen login · delivery = rider · admin = store manager · super_admin = platform owner */
+export type UserRole = 'user' | 'kitchen' | 'delivery' | 'admin' | 'super_admin';
 
 export interface AuthUser {
   _id?: string;
+  /** Empty for customers who signed in with their phone number */
   email: string;
   name?: string;
   phone?: string;
+  /** true when the number was proven with an OTP (used to log in) */
+  phoneVerified?: boolean;
   city?: string;
   address?: string;
   picture?: string;
   role?: UserRole | string;
-  authProvider?: 'local' | 'google';
+  authProvider?: 'local' | 'google' | 'phone';
   hasPassword?: boolean;
   addresses?: SavedAddress[];
   membershipStatus?: string;
   membershipEndDate?: string | null;
   /** Only for kitchen partner logins */
   kitchen?: { _id: string; name: string } | null;
+  /** Only for delivery partner logins */
+  rider?: { vehicleType: string; vehicleNumber: string; isOnline: boolean } | null;
   createdAt?: string;
   profileComplete?: boolean;
 }
@@ -43,6 +48,8 @@ export interface AuthResult {
   ok: boolean;
   user?: AuthUser;
   isNewUser?: boolean;
+  /** Phone sign-in created the account with a placeholder name */
+  needsName?: boolean;
   message?: string;
   error?: string;
   status?: number;
@@ -61,17 +68,31 @@ interface AuthContextValue {
   isSuperAdmin: boolean;
   /** Partner kitchen login (sees only its own orders) */
   isKitchen: boolean;
-  /** Anyone who can open the panel: kitchen, admin or super admin */
+  /** Delivery partner (rider) login */
+  isRider: boolean;
+  /** Anyone who can open the panel: kitchen, rider, admin or super admin */
   isStaff: boolean;
+  /** Team login with email + password (customers use phone OTP or Google) */
   login: (email: string, password: string) => Promise<AuthResult>;
-  register: (params: { email: string; password: string; name: string; phone?: string; city?: string; address?: string }) => Promise<AuthResult>;
   googleLogin: (credential: string) => Promise<AuthResult>;
+  /** Sends a 6-digit OTP to the number. devOtp is only returned in development without an SMS provider. */
+  sendOtp: (phone: string) => Promise<OtpSendResult>;
+  verifyOtp: (phone: string, code: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   logoutAllDevices: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
   updateProfile: (updates: { name?: string; phone?: string; city?: string; address?: string }) => Promise<AuthResult>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<AuthResult>;
   setUser: (user: AuthUser | null) => void;
+}
+
+export interface OtpSendResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  resendIn?: number;
+  retryAfter?: number;
+  devOtp?: string;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -85,6 +106,7 @@ const normalizeRole = (r?: string): UserRole => {
   if (s === 'superadmin' || s === 'super_admin') return 'super_admin';
   if (s === 'admin') return 'admin';
   if (s === 'kitchen') return 'kitchen';
+  if (s === 'delivery') return 'delivery';
   return 'user';
 };
 
@@ -92,7 +114,7 @@ const readCache = (): AuthUser | null => {
   try {
     const raw = localStorage.getItem(USER_CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    return parsed && parsed.email ? parsed : null;
+    return parsed && (parsed._id || parsed.email) ? parsed : null;
   } catch {
     return null;
   }
@@ -166,7 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const handleAuthResponse = useCallback((data: any): AuthResult => {
     setUser(data.user);
     setIsVerified(true);
-    return { ok: true, user: { ...data.user, role: normalizeRole(data.user.role) }, isNewUser: data.isNewUser, message: data.message };
+    return { ok: true, user: { ...data.user, role: normalizeRole(data.user.role) }, isNewUser: data.isNewUser, needsName: data.needsName, message: data.message };
   }, [setUser]);
 
   const login = useCallback(async (email: string, password: string): Promise<AuthResult> => {
@@ -178,12 +200,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [handleAuthResponse]);
 
-  const register = useCallback(async (params: { email: string; password: string; name: string; phone?: string; city?: string; address?: string }): Promise<AuthResult> => {
+  const sendOtp = useCallback(async (phone: string): Promise<OtpSendResult> => {
     try {
-      const data = await apiJson(API_ENDPOINTS.SIGNUP, { method: 'POST', body: params });
+      const data = await apiJson(API_ENDPOINTS.OTP_SEND, { method: 'POST', body: { phone } });
+      return { ok: true, message: data.message, resendIn: data.resendIn, devOtp: data.devOtp };
+    } catch (e) {
+      return { ok: false, error: errMsg(e, 'Could not send the OTP. Please try again.'), retryAfter: (e as ApiError)?.data?.retryAfter };
+    }
+  }, []);
+
+  const verifyOtp = useCallback(async (phone: string, code: string): Promise<AuthResult> => {
+    try {
+      const data = await apiJson(API_ENDPOINTS.OTP_VERIFY, { method: 'POST', body: { phone, code } });
       return handleAuthResponse(data);
     } catch (e) {
-      return { ok: false, error: errMsg(e, 'Registration failed. Please try again.') };
+      return { ok: false, error: errMsg(e, 'Could not verify the OTP. Please try again.'), status: (e as ApiError)?.status };
     }
   }, [handleAuthResponse]);
 
@@ -239,17 +270,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAdmin: role === 'admin' || role === 'super_admin',
     isSuperAdmin: role === 'super_admin',
     isKitchen: role === 'kitchen',
-    isStaff: role === 'kitchen' || role === 'admin' || role === 'super_admin',
+    isRider: role === 'delivery',
+    isStaff: role === 'kitchen' || role === 'delivery' || role === 'admin' || role === 'super_admin',
     login,
-    register,
     googleLogin,
+    sendOtp,
+    verifyOtp,
     logout,
     logoutAllDevices,
     refreshUser,
     updateProfile,
     changePassword,
     setUser,
-  }), [user, isHydrated, isVerified, role, login, register, googleLogin, logout, logoutAllDevices, refreshUser, updateProfile, changePassword, setUser]);
+  }), [user, isHydrated, isVerified, role, login, googleLogin, sendOtp, verifyOtp, logout, logoutAllDevices, refreshUser, updateProfile, changePassword, setUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

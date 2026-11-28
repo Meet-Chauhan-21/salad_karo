@@ -196,10 +196,11 @@ const toSafeUser = (u) => {
     })) : [];
     return {
         _id: u._id,
-        email: u.email,
+        email: u.email || '',
         name: u.name,
         role,
         phone: u.phone || '',
+        phoneVerified: Boolean(u.phoneVerified),
         city: u.city || '',
         address: u.address || '',
         picture: u.picture || '',
@@ -212,6 +213,12 @@ const toSafeUser = (u) => {
         kitchen: role === 'kitchen' && u.kitchen
             ? { _id: String(u.kitchen._id || u.kitchen), name: u.kitchen.name || '' }
             : null,
+        // Delivery partner logins: vehicle + on-duty switch
+        rider: role === 'delivery' ? {
+            vehicleType: u.rider?.vehicleType || 'bike',
+            vehicleNumber: u.rider?.vehicleNumber || '',
+            isOnline: Boolean(u.rider?.isOnline)
+        } : null,
         createdAt: u.createdAt,
         profileComplete: Boolean(u.phone && (u.address || addresses.length > 0))
     };

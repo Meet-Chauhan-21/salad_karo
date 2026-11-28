@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Check, CheckCircle2, ChefHat, Clock, CreditCard, ExternalLink, Loader2, MapPin, MessageCircle, Package,
-  Phone, Receipt, RefreshCw, Bike, XCircle, Home as HomeIcon, Star,
+  Phone, Receipt, RefreshCw, Bike, XCircle, Home as HomeIcon, Star, ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import Header from '@/components/layout/Header';
@@ -15,6 +15,10 @@ import { googleMapsLink } from '@/lib/geo';
 import { VegMark } from '@/components/store/QtyStepper';
 import { useAskConfirm } from '@/components/common/ConfirmDialog';
 import OrderSuccess from '@/components/store/OrderSuccess';
+import RateSalads from '@/components/store/RateSalads';
+import type { MapMarker } from '@/components/location/LiveMap';
+
+const LiveMap = lazy(() => import('@/components/location/LiveMap'));
 
 const STAR_LABELS = ['', 'Terrible', 'Bad', 'Okay', 'Good', 'Loved it!'];
 
@@ -92,7 +96,61 @@ const RateOrder: React.FC<{ order: Order; onRated: (o: Order) => void }> = ({ or
   );
 };
 
-const STEP_ICONS = [Receipt, CheckCircle2, ChefHat, Bike, HomeIcon];
+const STEP_ICONS = [Receipt, CheckCircle2, ChefHat, Package, Bike, HomeIcon];
+
+/** Rider card + door code + live map while the order is on its way (Zomato / Swiggy style). */
+const DeliveryCard: React.FC<{ order: Order }> = ({ order }) => {
+  const loc = order.deliveryLocation;
+  const rider = order.riderLocation;
+  const markers = useMemo<MapMarker[]>(() => {
+    const list: MapMarker[] = [];
+    if (loc?.lat != null && loc?.lng != null) list.push({ id: 'home', kind: 'home', lat: loc.lat, lng: loc.lng, label: 'You' });
+    if (rider?.lat != null && order.riderName) list.push({ id: 'rider', kind: 'rider', lat: rider.lat, lng: rider.lng, label: order.riderName });
+    return list;
+  }, [loc?.lat, loc?.lng, rider?.lat, rider?.lng, order.riderName]);
+  const onTheWay = order.status === 'Out for Delivery';
+  const showMap = Boolean(order.riderName && rider && markers.length > 1);
+
+  return (
+    <section className="mt-4 overflow-hidden rounded-2xl bg-white shadow-sm">
+      {showMap && (
+        <Suspense fallback={<div className="h-56 animate-pulse bg-ink-100" />}>
+          <LiveMap markers={markers} className="h-56 sm:h-64" />
+        </Suspense>
+      )}
+      <div className="p-5">
+        {order.riderName ? (
+          <div className="flex items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-50 text-2xl">🛵</span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[15px] font-extrabold text-ink-900">{order.riderName}</p>
+              <p className="text-sm text-ink-500">{onTheWay ? 'is on the way with your order' : 'is heading to the kitchen to pick up your order'}</p>
+            </div>
+            {order.riderPhone && (
+              <a href={`tel:+91${order.riderPhone}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-brand-200 text-brand-700 hover:bg-brand-50" aria-label="Call delivery partner">
+                <Phone className="h-5 w-5" />
+              </a>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-ink-50"><Bike className="h-6 w-6 text-ink-500" /></span>
+            <p className="text-sm text-ink-600">We'll assign a delivery partner as soon as your food is ready.</p>
+          </div>
+        )}
+        {order.deliveryOtp && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-dashed border-brand-300 bg-brand-50/60 px-4 py-3">
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-ink-900"><ShieldCheck className="h-4 w-4 text-brand-600" /> Delivery code</p>
+              <p className="text-xs text-ink-500">Share it with the rider only when you receive your order</p>
+            </div>
+            <span className="font-mono text-2xl font-extrabold tracking-[0.3em] text-brand-700">{order.deliveryOtp}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};
 
 const OrderDetail: React.FC = () => {
   const { orderId = '' } = useParams();
@@ -133,12 +191,14 @@ const OrderDetail: React.FC = () => {
 
   useEffect(() => { if (isLoggedIn) load(); }, [isLoggedIn, load]);
 
-  // Live tracking: poll while the order is active
+  // Live tracking: poll while the order is active (faster while the rider is on the way)
+  const status = order?.status;
   useEffect(() => {
-    if (!order || !ACTIVE_STATUSES.includes(order.status)) return;
-    const t = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 20000);
+    if (!status || !ACTIVE_STATUSES.includes(status)) return;
+    const every = status === 'Out for Delivery' || status === 'Ready' ? 10000 : 20000;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, every);
     return () => clearInterval(t);
-  }, [order, load]);
+  }, [status, load]);
 
   const cancelOrder = async () => {
     if (!order || !(await ask({ title: 'Cancel this order?', description: order.paymentMethod === 'Razorpay' ? 'The amount will be refunded to your original payment method in 5–7 days.' : undefined, confirmLabel: 'Cancel order', cancelLabel: 'Keep order', tone: 'danger' }))) return;
@@ -238,6 +298,8 @@ const OrderDetail: React.FC = () => {
           </div>
         </section>
 
+        {isActive && order.items.some((i) => i.itemType !== 'membership') && <DeliveryCard order={order} />}
+
         {/* Timeline */}
         {!isCancelled && (
           <section className="mt-4 rounded-2xl bg-white p-5 shadow-sm">
@@ -316,6 +378,8 @@ const OrderDetail: React.FC = () => {
         </section>
 
         {order.status === 'Delivered' && <RateOrder order={order} onRated={(o) => { setOrder(o); fetchOrders(); }} />}
+        {/* Rating the order also rates each salad, so refetch the salad rows once it's rated */}
+        {order.status === 'Delivered' && <RateSalads orderId={order._id} refreshKey={order.rating?.at || ''} />}
 
         {/* Actions */}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

@@ -15,8 +15,29 @@ Salad delivery storefront + **cloud-kitchen platform**. Customers order on the w
 | --- | --- | --- |
 | `super_admin` | Platform owner | Everything: kitchens, team logins, store settings, menu, plans, customers, all orders, reassigning orders |
 | `admin` | Store manager | All orders, menu, plans, customers; view kitchens and settings (can't change team or settings) |
-| `kitchen` | Partner kitchen login | Only **their kitchen's** orders: accept → prepare → out for delivery → delivered, “Can't take” an order, pause/resume their kitchen, see their earnings |
-| `user` | Customer | Shop, pay, track orders |
+| `kitchen` | Partner kitchen login | Only **their kitchen's** orders: accept → prepare → ready (or deliver themselves), “Can't take” an order, pause/resume their kitchen, see their earnings |
+| `delivery` | Delivery partner (rider) | Go online, accept nearby delivery requests, share live location, pick up, deliver with the customer's 4-digit code, see earnings & payouts |
+| `user` | Customer | Shop, pay, track orders (live rider map) |
+
+### How people log in
+
+| Who | How |
+| --- | --- |
+| Customers | `/login` — **mobile number + 6-digit OTP** (SMS) or **Google**. First OTP login creates the account and asks for the name. Email + password sign-up was removed. |
+| Kitchen & delivery partners | `/login` with the mobile number the owner registered (OTP), or `/staff/login` if the owner also gave them an email + password |
+| Owner & managers | `/staff/login` — email + password |
+
+OTP security: codes are stored only as an HMAC, expire in 5 minutes, allow 5 wrong tries, 30 s between SMS and max 5 SMS per number per hour (stored in MongoDB, so it holds on every serverless instance). A verified number belongs to one account only. Changing a verified number needs an OTP on the new number.
+
+### How delivery works
+
+1. The kitchen accepts and cooks the order, then taps **Food is ready**.
+2. Online delivery partners near the kitchen (Store settings → *Request radius*) see it under **New delivery requests** — first to tap **Accept** gets it (atomic, no double booking). The owner can also assign a rider from the order drawer.
+3. The rider picks it up (**Out for delivery**) — their phone shares GPS every ~15 s and the customer sees the rider move on a live map.
+4. At the door the customer reads the **4-digit delivery code** from their order page; the rider enters it to mark the order delivered (cash orders are marked collected).
+5. Rider pay = *pay per delivery* + *pay per km* (kitchen → customer), set in Store settings. The owner records rider payouts from **Delivery partners → Payouts**.
+
+Without any riders, kitchens keep delivering orders themselves exactly as before.
 
 ### How an order is routed
 
@@ -38,7 +59,8 @@ Kitchen earnings = food subtotal × (100 − commission %) for delivered orders.
 
 | Page | What it controls |
 | --- | --- |
-| **Home page & banners** | Top slider, “Offers for you” cards, full-width banners / **GIFs**, announcement bar, brand hero text + photo, which home sections show, category photos, footer social links |
+| **Home page & banners** | Top slider, “Offers for you” cards, full-width banners, **welcome popup**, **animated banners** (Zomato-style: 8 colour themes, 5 animations, emoji stickers, coupon codes — no image needed), picture / GIF banners, app-start **splash screen**, announcement bar, brand hero, home sections, category photos, footer social links |
+| **Delivery partners** | Who is online, live map of riders, active orders, deliveries today, balance due, payouts |
 | **Offers & coupons** | Discount codes (% off with cap, flat ₹ off, free delivery), minimum order, first-order-only, usage limits, expiry, public or secret |
 | **Menu & salads** | Salads, prices, photos (uploaded to Cloudinary), nutrition |
 | **Store settings** (owner) | Open/close switch, opening hours (+ automatic open/close), tax, delivery fee, free-delivery threshold, payment methods, service radius, contact details |
@@ -139,6 +161,9 @@ npm run dev                       # http://localhost:8080 — /api is proxied to
 | `npm run typecheck` · `npm run lint` | frontend | TypeScript / ESLint |
 | `npm run seed:super-admin` | backend | Create the first owner account |
 | `npm run reset:super-admin` | backend | Emergency: re-enable an owner and reset the password (`RESET_SUPER_ADMIN_EMAIL`, `RESET_SUPER_ADMIN_PASSWORD`) |
+| `npm run seed:banners` | backend | Add the 7 ready-made animated banners (same as the button in *Home page & banners*; safe to run twice) |
+
+Without an SMS provider, development prints the OTP in the backend console and shows it on the login screen (“Test mode”). Production refuses to send OTPs until `SMS_PROVIDER` is set — customers can still use Google.
 
 Without Razorpay keys, development uses a simulated payment; production refuses online payment until keys are set.
 
@@ -154,10 +179,11 @@ Without Razorpay keys, development uses a simulated payment; production refuses 
 2. **Cloudinary** — `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`. Without them the admin panel can't upload photos, banners or GIFs.
 3. **Razorpay live keys** — `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET`. Production refuses online payment while they are missing or placeholders (COD still works).
    **Webhook** — Razorpay Dashboard → Settings → Webhooks → URL `https://<backend>/api/orders/razorpay/webhook`, events `payment.captured` + `order.paid`, then put its secret in `RAZORPAY_WEBHOOK_SECRET`. This places the order even if the customer closes the browser right after paying.
-4. **Frontend env on Vercel** — `VITE_GOOGLE_CLIENT_ID`. Check the backend URL in `frontend/vercel.json`.
-5. **Google Cloud Console** — add the live domain to the OAuth client's *Authorized JavaScript origins*.
-6. **First run** — `npm run seed:super-admin` (once), sign in, then: *Store settings* → hours, fees, contact; *Kitchens* → add kitchens + logins; *Home page & banners* → slider / GIFs; *Offers & coupons* → a welcome coupon.
-7. **Smoke test** — place one COD order and one online order, move it through the kitchen board to Delivered, rate it, and record a payout.
+4. **SMS for phone login** — pick one provider and set `SMS_PROVIDER` + its keys on the backend (see `backend/.env.example`): MSG91 (needs a DLT-approved OTP template in India), Twilio, Fast2SMS or 2Factor. Check `/api/health` → "Phone OTP (SMS): Ready".
+5. **Frontend env on Vercel** — `VITE_GOOGLE_CLIENT_ID`. Check the backend URL in `frontend/vercel.json`.
+6. **Google Cloud Console** — add the live domain to the OAuth client's *Authorized JavaScript origins*.
+7. **First run** — `npm run seed:super-admin` (once), sign in at `/staff/login`, then: *Store settings* → hours, fees, rider pay; *Kitchens* → add kitchens + logins; *Delivery partners* → add riders; *Home page & banners* → **Add ready-made animated banners**; *Offers & coupons* → a welcome coupon.
+8. **Smoke test** — place one COD order and one online order, move it through the kitchen board to Delivered, rate it, and record a payout.
 
 ## Logos
 

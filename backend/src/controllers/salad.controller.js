@@ -36,14 +36,7 @@ const parseSaladInput = (body = {}, { partial = false } = {}) => {
         const v = toNumberOrNull(body.originalPrice);
         out.originalPrice = v !== null && v > 0 ? v : undefined;
     }
-    if (body.rating !== undefined) {
-        const v = toNumberOrNull(body.rating);
-        if (v !== null) out.rating = Math.min(5, Math.max(0, v));
-    }
-    if (body.reviews !== undefined) {
-        const v = toNumberOrNull(body.reviews);
-        if (v !== null) out.reviews = Math.max(0, Math.floor(v));
-    }
+    // rating / reviews are not editable: they are computed from customer reviews (review.service)
     if (body.badge !== undefined) out.badge = str(body.badge, 40);
     if (body.category !== undefined) out.category = str(body.category, 40) || "Classic";
     if (body.isActive !== undefined) out.isActive = Boolean(body.isActive);
@@ -120,7 +113,7 @@ const createSalad = async (req, res) => {
         if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
 
         const salad = await SaladModel.create({
-            rating: 5,
+            rating: 0,
             reviews: 0,
             category: "Classic",
             ...parsed.value,

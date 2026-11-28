@@ -1,0 +1,110 @@
+/* ==================================================================
+   Animated banners (Zomato / Swiggy app style) — see components/store/AnimatedBanner.tsx
+   Content is managed in Admin → Home page & banners; the look comes from a theme preset.
+   ================================================================== */
+.ab { position: relative; isolation: isolate; overflow: hidden; color: var(--ab-fg); background: var(--ab-bg); }
+.ab-theme-fresh    { --ab-bg: linear-gradient(135deg, #075E16 0%, #0C831F 45%, #3FAE57 100%); --ab-fg: #fff; --ab-accent: #FFE27A; --ab-blob: rgba(255,255,255,.14); --ab-cta-bg: #fff; --ab-cta-fg: #0A6E1A; }
+.ab-theme-sunrise  { --ab-bg: linear-gradient(135deg, #F2541B 0%, #FF7A18 45%, #FFB347 100%); --ab-fg: #fff; --ab-accent: #FFF3B0; --ab-blob: rgba(255,255,255,.16); --ab-cta-bg: #fff; --ab-cta-fg: #C2410C; }
+.ab-theme-berry    { --ab-bg: linear-gradient(135deg, #5B21B6 0%, #9D174D 55%, #E11D48 100%); --ab-fg: #fff; --ab-accent: #FBCFE8; --ab-blob: rgba(255,255,255,.12); --ab-cta-bg: #fff; --ab-cta-fg: #9D174D; }
+.ab-theme-ocean    { --ab-bg: linear-gradient(135deg, #0B4FD9 0%, #1E90FF 50%, #47D7F5 100%); --ab-fg: #fff; --ab-accent: #FFF59D; --ab-blob: rgba(255,255,255,.14); --ab-cta-bg: #fff; --ab-cta-fg: #0B4FD9; }
+.ab-theme-midnight { --ab-bg: radial-gradient(120% 120% at 85% 10%, #1D6B37 0%, #0B2414 55%, #050F09 100%); --ab-fg: #fff; --ab-accent: #8CF5A8; --ab-blob: rgba(140,245,168,.10); --ab-cta-bg: #8CF5A8; --ab-cta-fg: #062610; }
+.ab-theme-mango    { --ab-bg: linear-gradient(135deg, #FFC93C 0%, #FFAA1D 50%, #FF8A00 100%); --ab-fg: #3B2200; --ab-accent: #7A2E00; --ab-blob: rgba(255,255,255,.25); --ab-cta-bg: #3B2200; --ab-cta-fg: #FFE7A3; }
+.ab-theme-festive  { --ab-bg: linear-gradient(135deg, #B3122E 0%, #E5243F 45%, #FF7A00 100%); --ab-fg: #fff; --ab-accent: #FFD95A; --ab-blob: rgba(255,217,90,.16); --ab-cta-bg: #FFD95A; --ab-cta-fg: #7A0A1C; }
+.ab-theme-mint     { --ab-bg: linear-gradient(135deg, #E3FBEA 0%, #BDEFCF 55%, #8EDDB0 100%); --ab-fg: #06361A; --ab-accent: #0C831F; --ab-blob: rgba(255,255,255,.55); --ab-cta-bg: #0C831F; --ab-cta-fg: #fff; }
+
+/* soft moving blobs in the background */
+.ab-blob { position: absolute; z-index: -1; border-radius: 9999px; background: var(--ab-blob); animation: ab-drift 14s ease-in-out infinite alternate; }
+@keyframes ab-drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(-6%, 8%, 0) scale(1.15); } }
+
+/* text entrance (re-runs whenever a slide becomes active: the element is re-keyed) */
+.ab-rise { opacity: 0; animation: ab-rise .7s cubic-bezier(.16, 1, .3, 1) forwards; }
+@keyframes ab-rise { from { opacity: 0; transform: translateY(18px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+.ab-pop { opacity: 0; animation: ab-pop .55s cubic-bezier(.34, 1.56, .64, 1) forwards; }
+@keyframes ab-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+
+/* CTA: shimmer sweep */
+.ab-cta { position: relative; overflow: hidden; background: var(--ab-cta-bg); color: var(--ab-cta-fg); }
+.ab-cta::after { content: ""; position: absolute; inset: 0; transform: translateX(-120%); background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .65) 50%, transparent 80%); animation: ab-shimmer 2.6s ease-in-out 1s infinite; }
+@keyframes ab-shimmer { 0%, 55% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+.ab-badge { animation: ab-pulse 2.2s ease-in-out infinite; }
+@keyframes ab-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+
+/* stickers: size follows the banner width (container query units) */
+.ab-sticker-size { font-size: calc(var(--s, 8) * 5px); font-size: calc(var(--s, 8) * 1cqw); }
+.ab-paused, .ab-paused * { animation-play-state: paused !important; }
+.ab-paused .ab-rise, .ab-paused .ab-pop { animation-play-state: running !important; }
+.ab-sticker { position: absolute; line-height: 1; user-select: none; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .22)); will-change: transform; }
+.ab-anim-float .ab-sticker { animation: ab-float 5.5s ease-in-out infinite; }
+@keyframes ab-float { 0%, 100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-14%) rotate(6deg); } }
+.ab-anim-bounce .ab-sticker { animation: ab-bounce 1.8s cubic-bezier(.28, .84, .42, 1) infinite; transform-origin: 50% 100%; }
+@keyframes ab-bounce { 0%, 100% { transform: translateY(0) scale(1.05, .95); } 40% { transform: translateY(-22%) scale(.96, 1.04); } 60% { transform: translateY(-22%) scale(1); } }
+.ab-orbit { position: absolute; animation: ab-spin 16s linear infinite; }
+.ab-orbit .ab-sticker { animation: ab-spin-rev 16s linear infinite; }
+@keyframes ab-spin { to { transform: rotate(360deg); } }
+@keyframes ab-spin-rev { to { transform: rotate(-360deg); } }
+.ab-anim-rain .ab-sticker { animation: ab-rain linear infinite; }
+@keyframes ab-rain { 0% { top: -18%; transform: rotate(0); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { top: 105%; transform: rotate(260deg); opacity: 0; } }
+.ab-anim-confetti .ab-sticker { animation: ab-float 4.5s ease-in-out infinite; }
+.ab-confetti { position: absolute; top: -10%; width: 8px; height: 14px; border-radius: 2px; opacity: .9; animation: ab-confetti linear infinite; }
+@keyframes ab-confetti { from { transform: translateY(0) rotate(0); } to { transform: translateY(1400%) rotate(720deg); } }
+
+/* image banners: slow Ken Burns zoom while the slide is visible */
+.ab-kenburns { animation: ab-kenburns 9s ease-out forwards; transform-origin: 60% 40%; }
+@keyframes ab-kenburns { from { transform: scale(1); } to { transform: scale(1.08); } }
+
+/* hero progress bars (story style) */
+.hero-progress { transform-origin: left center; animation: hero-progress linear forwards; }
+@keyframes hero-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* ---------- Splash screen ---------- */
+.splash { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #1A9634 0%, #0C831F 40%, #064A12 100%); color: #fff; transition: opacity .45s ease, visibility .45s ease; }
+.splash[data-leaving="true"] { opacity: 0; visibility: hidden; }
+.splash-logo { animation: splash-logo .8s cubic-bezier(.34, 1.56, .64, 1) both; }
+@keyframes splash-logo { 0% { transform: scale(.2) rotate(-20deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+.splash-ring { position: absolute; inset: -18px; border-radius: 9999px; border: 2px solid rgba(255, 255, 255, .35); animation: splash-ring 1.6s ease-out .4s infinite; }
+@keyframes splash-ring { from { transform: scale(.85); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+.splash-word { animation: ab-rise .7s cubic-bezier(.16, 1, .3, 1) .35s both; }
+.splash-tag { animation: ab-rise .7s cubic-bezier(.16, 1, .3, 1) .55s both; }
+.splash-leaf { position: absolute; left: 50%; top: 50%; font-size: 28px; opacity: 0; animation: splash-burst 1.1s cubic-bezier(.1, .8, .3, 1) .25s forwards; }
+@keyframes splash-burst { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.3); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot)); } }
+.splash-dots span { display: inline-block; width: 8px; height: 8px; margin: 0 4px; border-radius: 9999px; background: rgba(255, 255, 255, .85); animation: splash-dot 1s ease-in-out infinite; }
+.splash-dots span:nth-child(2) { animation-delay: .15s; }
+.splash-dots span:nth-child(3) { animation-delay: .3s; }
+@keyframes splash-dot { 0%, 100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(-6px); opacity: 1; } }
+
+/* ---------- Login page ---------- */
+.login-hero { background: radial-gradient(120% 100% at 20% 0%, #1A9634 0%, #0C831F 45%, #075E16 100%); }
+.login-sticker { opacity: .9; animation: ab-float 6s ease-in-out infinite; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .2)); }
+.login-logo { animation: splash-logo .7s cubic-bezier(.34, 1.56, .64, 1) both; }
+.animate-otp-shake { animation: otp-shake .4s ease-in-out; }
+@keyframes otp-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+
+/* ---------- Rider app ---------- */
+.rider-radar::before, .rider-radar::after { content: ""; position: absolute; inset: 0; border-radius: 9999px; border: 2px solid #0C831F; animation: rider-radar 2s ease-out infinite; }
+.rider-radar::after { animation-delay: 1s; }
+@keyframes rider-radar { from { transform: scale(1); opacity: .6; } to { transform: scale(2.2); opacity: 0; } }
+
+/* ---------- Live map markers ---------- */
+.lm-icon { background: transparent; border: 0; }
+.lm-pin { position: relative; display: flex; height: 44px; width: 44px; align-items: center; justify-content: center; border-radius: 9999px; background: #fff; box-shadow: 0 4px 14px rgba(2, 6, 12, .25); border: 3px solid #fff; }
+.lm-rider { background: #0C831F; }
+.lm-home { background: #02060C; }
+.lm-kitchen { background: #F59E0B; }
+.lm-emoji { font-size: 22px; line-height: 1; }
+.lm-pulse { position: absolute; inset: -6px; border-radius: 9999px; border: 3px solid rgba(12, 131, 31, .45); animation: rider-radar 1.8s ease-out infinite; }
+.lm-muted { opacity: .55; filter: grayscale(.6); }
+.live-map .leaflet-control-attribution { font-size: 9px; }
+
+/* ---------- Location picker ---------- */
+/* full height on phones (100vh fallback for browsers without dvh), dialog on larger screens */
+.lp-sheet { height: 100vh; height: 100dvh; }
+@media (min-width: 640px) { .lp-sheet { height: 86vh; max-height: 720px; } }
+/* your real GPS position */
+.lp-user-dot { width: 18px; height: 18px; border-radius: 9999px; background: #1A73E8; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(26, 115, 232, .2), 0 2px 6px rgba(0, 0, 0, .3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ab-blob, .ab-sticker, .ab-orbit, .ab-confetti, .ab-cta::after, .ab-badge, .ab-kenburns, .login-sticker,
+  .rider-radar::before, .rider-radar::after, .lm-pulse { animation: none !important; }
+  .ab-rise, .ab-pop, .splash-word, .splash-tag, .splash-logo { animation-duration: 1ms !important; }
+  .splash-leaf { display: none; }
+}

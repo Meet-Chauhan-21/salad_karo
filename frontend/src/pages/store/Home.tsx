@@ -6,7 +6,7 @@ import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
 import SaladCard, { SaladCardSkeleton } from '@/components/store/SaladCard';
 import { Rail, SectionHeading } from '@/components/store/bits';
-import { HeroCarousel, StripBanner, OfferBannerCard, CouponTicket } from '@/components/store/Banners';
+import { HeroCarousel, StripBanner, OfferBannerCard, CouponTicket, PromoPopup } from '@/components/store/Banners';
 import { useSalads, popularity, Product } from '@/hooks/useSalads';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { useBanners, useCoupons } from '@/hooks/useStorefront';
@@ -32,7 +32,7 @@ const Home: React.FC = () => {
   const navigate = useNavigate();
   const { products, loading, error, refetch } = useSalads();
   const { settings } = useStoreSettings();
-  const { hero, offers: offerBanners, strips } = useBanners();
+  const { hero, offers: offerBanners, strips, popups } = useBanners();
   const { coupons } = useCoupons();
   const [sort, setSort] = useState<Sort>('relevance');
   const show = settings.homeSections;
@@ -256,6 +256,7 @@ const Home: React.FC = () => {
       </main>
 
       <Footer />
+      <PromoPopup banners={popups} />
     </div>
   );
 };

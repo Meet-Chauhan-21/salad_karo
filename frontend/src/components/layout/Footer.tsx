@@ -21,6 +21,7 @@ const COLUMNS: { title: string; links: { label: string; to: string }[] }[] = [
       { label: 'Saved addresses', to: '/profile?tab=addresses' },
       { label: 'Help & support', to: '/profile?tab=help' },
       { label: 'Sign in', to: '/login' },
+      { label: 'Partner & team login', to: '/staff/login' },
     ],
   },
   {

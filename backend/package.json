@@ -6,7 +6,8 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "seed:super-admin": "node src/scripts/create-super-admin.js",
-    "reset:super-admin": "node src/scripts/reset-super-admin.js"
+    "reset:super-admin": "node src/scripts/reset-super-admin.js",
+    "seed:banners": "node src/scripts/seed-banners.js"
   },
   "license": "ISC",
   "description": "Salad Karo REST API — storefront, orders, payments and the cloud-kitchen partner panel",

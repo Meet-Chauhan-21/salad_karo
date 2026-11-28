@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { StoreSettings } from '@/hooks/useStoreSettings';
 import { getPreciseLocation, GeoError, GEO_ERROR_TEXT, googleMapsLink } from '@/lib/geo';
 import { Select } from '@/components/admin/Dropdown';
+import { STORE_STATUS_EVENT, STORE_STATUS_KEY } from '@/components/admin/storeStatus';
 
 const to12h = (t: string) => {
   const [h, m] = t.split(':').map(Number);
@@ -20,7 +21,7 @@ const timeOptions = (current: string) => {
   return list.sort().map((t) => ({ value: t, label: to12h(t), text: to12h(t) }));
 };
 
-type S = StoreSettings & { storeAddress: string; updatedAt?: string; isOpenNow?: boolean };
+type S = StoreSettings & { storeAddress: string; updatedAt?: string; isOpenNow?: boolean; riderBasePay: number; riderPerKmPay: number; riderRadiusKm: number };
 
 const AdminSettings: React.FC = () => {
   const { isSuperAdmin } = useAuth();
@@ -38,6 +39,19 @@ const AdminSettings: React.FC = () => {
       .catch((e) => toast.error(e instanceof ApiError ? e.message : 'Could not load settings'));
   }, []);
 
+  // The sidebar's "Store open" switch can change this while the page is open — keep both copies in step
+  // so saving other settings never puts the old open/closed value back.
+  useEffect(() => {
+    const sync = (e: Event) => {
+      const { isStoreOpen, isOpenNow } = (e as CustomEvent<{ isStoreOpen: boolean; isOpenNow?: boolean }>).detail;
+      const patch = (prev: S | null) => (prev ? { ...prev, isStoreOpen, isOpenNow } : prev);
+      setS(patch);
+      setSaved(patch);
+    };
+    window.addEventListener(STORE_STATUS_EVENT, sync);
+    return () => window.removeEventListener(STORE_STATUS_EVENT, sync);
+  }, []);
+
   const set = <K extends keyof S>(k: K, v: S[K]) => setS((prev) => (prev ? { ...prev, [k]: v } : prev));
   const num = (k: keyof S) => (e: React.ChangeEvent<HTMLInputElement>) => set(k, (e.target.value === '' ? '' : Number(e.target.value)) as any);
 
@@ -45,10 +59,11 @@ const AdminSettings: React.FC = () => {
     if (!s) return;
     setSaving(true);
     try {
-      const { updatedAt, isOpenNow, closedReason, announcement, heroTitle, heroSubtitle, heroImage, homeSections, categoryImages, socialLinks, ...body } = s;
+      const { updatedAt, isOpenNow, closedReason, announcement, heroTitle, heroSubtitle, heroImage, homeSections, categoryImages, socialLinks, splashEnabled, splashTagline, ...body } = s;
       const data = await apiJson<{ settings: S }>(API_ENDPOINTS.ADMIN_SETTINGS, { method: 'PUT', body });
       setS(data.settings);
       setSaved(data.settings);
+      queryClient.setQueryData(STORE_STATUS_KEY, data.settings);
       queryClient.invalidateQueries({ queryKey: ['store-settings'] });
       toast.success('Settings saved — live on the store now');
     } catch (e) {
@@ -141,6 +156,24 @@ const AdminSettings: React.FC = () => {
               </a>
             )}
           </div>
+        </Panel>
+
+        <Panel title="Delivery partners" description="How riders are paid and which orders they see. Kitchens can still deliver orders themselves.">
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Pay per delivery (₹)"><input type="number" min={0} max={1000} className={inputCls} value={s.riderBasePay} onChange={num('riderBasePay')} /></Field>
+            <Field label="Pay per km (₹)" hint="Kitchen → customer distance"><input type="number" min={0} max={200} step="0.5" className={inputCls} value={s.riderPerKmPay} onChange={num('riderPerKmPay')} /></Field>
+            <Field label="Request radius (km)" hint="Riders see orders from kitchens this close (0 = all)" className="col-span-2"><input type="number" min={0} max={100} className={inputCls} value={s.riderRadiusKm} onChange={num('riderRadiusKm')} /></Field>
+          </div>
+          <div className="mt-2 border-t border-ink-100">
+            <ToggleRow
+              label="Delivery code (OTP) at the door"
+              description={s.deliveryOtpEnabled ? 'The customer reads a 4-digit code to the rider; the order is marked delivered only with the right code.' : 'Off: riders mark orders delivered without a code.'}
+              checked={s.deliveryOtpEnabled !== false}
+              disabled={ro}
+              onChange={(v) => set('deliveryOtpEnabled', v)}
+            />
+          </div>
+          <p className="mt-2 text-xs text-ink-500">Example: a 4 km order pays {'₹'}{Math.round((Number(s.riderBasePay) || 0) + (Number(s.riderPerKmPay) || 0) * 4)}.</p>
         </Panel>
 
         <Panel className="lg:col-span-2" title="Store information" description="Also editable (with social links) in Home page & banners → Footer & contact.">

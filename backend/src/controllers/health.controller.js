@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const connectDB = require("../config/db.config");
 const { isCloudinaryConfigured } = require("../config/cloudinary.config");
+const { isSmsConfigured, smsProviderName } = require("../services/sms.service");
 const { version } = require("../../package.json");
 
 const startedAt = Date.now();
@@ -13,7 +14,9 @@ const integrations = () => ({
     razorpay: isSet(process.env.RAZORPAY_KEY_ID) && isSet(process.env.RAZORPAY_KEY_SECRET),
     razorpayMode: /^rzp_live_/.test(process.env.RAZORPAY_KEY_ID || '') ? 'live' : /^rzp_test_/.test(process.env.RAZORPAY_KEY_ID || '') ? 'test' : 'off',
     razorpayWebhook: isSet(process.env.RAZORPAY_WEBHOOK_SECRET),
-    googleSignIn: isSet(process.env.GOOGLE_CLIENT_ID)
+    googleSignIn: isSet(process.env.GOOGLE_CLIENT_ID),
+    smsOtp: isSmsConfigured(),
+    smsProvider: smsProviderName() || 'off'
 });
 
 /** Connects (serverless cold start) and pings MongoDB, with a time limit. */
@@ -92,6 +95,7 @@ const rootPage = async (req, res) => {
     ${row("Online payments (Razorpay)", i.razorpay, i.razorpay ? `Ready · ${i.razorpayMode} mode` : "Not set")}
     ${row("Payment webhook", i.razorpayWebhook, i.razorpayWebhook ? "Ready" : "Not set")}
     ${row("Google sign-in", i.googleSignIn, i.googleSignIn ? "Ready" : "Not set")}
+    ${row("Phone OTP (SMS)", i.smsOtp, i.smsOtp ? `Ready · ${i.smsProvider}` : "Not set")}
     ${row("Environment", true, r.environment)}
     ${row("Version", true, r.version)}
   </ul>

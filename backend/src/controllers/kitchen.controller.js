@@ -5,6 +5,7 @@ const UserModel = require("../models/user.model");
 const PayoutModel = require("../models/payout.model");
 const { str, toNumberOrNull, isObjectId, normalizePhone, isValidPhone } = require("../utils/validate.utils");
 const { ACTIVE_STATUSES, kitchenEarning } = require("../services/kitchen.service");
+const { actorLabel } = require("../utils/actor.utils");
 
 const round2 = (n) => Math.round((n || 0) * 100) / 100;
 
@@ -286,7 +287,7 @@ const createPayout = async (req, res) => {
             if (Number.isNaN(d.getTime()) || d > new Date(Date.now() + 60 * 1000)) return res.status(400).json({ success: false, message: "Invalid payment date" });
             paidAt = d;
         }
-        await PayoutModel.create({ kitchen: kitchenId, amount, method, reference: str(b.reference, 80), note: str(b.note, 200), paidAt, by: req.dbUser.email });
+        await PayoutModel.create({ kitchen: kitchenId, amount, method, reference: str(b.reference, 80), note: str(b.note, 200), paidAt, by: actorLabel(req.dbUser) });
         const data = await payoutSummary(kitchenId);
         res.status(201).json({ success: true, message: `₹${amount.toLocaleString('en-IN')} payout recorded`, ...data });
     } catch (err) {

@@ -37,6 +37,16 @@ const SettingsSchema = new Schema({
     // Close the store automatically outside openingTime – closingTime (India time)
     enforceHours: { type: Boolean, default: false },
 
+    /* ---------- Delivery partners (riders) ---------- */
+    riderBasePay: { type: Number, default: 25, min: 0, max: 1000 },      // ₹ per delivered order
+    riderPerKmPay: { type: Number, default: 5, min: 0, max: 200 },       // ₹ per km (kitchen → customer)
+    riderRadiusKm: { type: Number, default: 8, min: 0, max: 100 },       // riders see requests from kitchens this close (0 = all)
+    deliveryOtpEnabled: { type: Boolean, default: true },                // rider must enter the customer's 4-digit code
+
+    /* ---------- App start (splash) ---------- */
+    splashEnabled: { type: Boolean, default: true },
+    splashTagline: { type: String, default: '', maxlength: 80 },
+
     /* ---------- Storefront (Admin → Home page) ---------- */
     announcement: {
         type: new Schema({

@@ -4,6 +4,7 @@ const OrderModel = require("../models/order.model");
 const { revokeAllSessions, toSafeUser } = require("../utils/token.utils");
 const { str, isObjectId, escapeRegex } = require("../utils/validate.utils");
 const { STAFF_ROLES } = require("./staff.controller");
+const { ownOrdersFilter } = require("../utils/actor.utils");
 
 /* ================================================================== */
 /*  CUSTOMERS (Admin + Super Admin)                                    */
@@ -33,9 +34,20 @@ const getUsers = async (req, res) => {
             {
                 $lookup: {
                     from: 'orders',
-                    let: { email: '$email', uid: '$_id' },
+                    let: { email: { $ifNull: ['$email', ''] }, uid: '$_id' },
                     pipeline: [
-                        { $match: { $expr: { $or: [{ $eq: ['$userEmail', '$$email'] }, { $eq: ['$userId', '$$uid'] }] }, status: { $nin: ['Pending Payment', 'Cancelled'] } } },
+                        {
+                            $match: {
+                                $expr: {
+                                    $or: [
+                                        { $eq: ['$userId', '$$uid'] },
+                                        // legacy orders matched by email — never on an empty email (phone accounts)
+                                        { $and: [{ $ne: ['$$email', ''] }, { $eq: ['$userEmail', '$$email'] }] }
+                                    ]
+                                },
+                                status: { $nin: ['Pending Payment', 'Cancelled'] }
+                            }
+                        },
                         { $group: { _id: null, count: { $sum: 1 }, spent: { $sum: '$total' }, last: { $max: '$orderDate' } } }
                     ],
                     as: 'stats'
@@ -43,7 +55,7 @@ const getUsers = async (req, res) => {
             },
             {
                 $project: {
-                    name: 1, email: 1, phone: 1, city: 1, address: 1, picture: 1, role: 1,
+                    name: 1, email: 1, phone: 1, phoneVerified: 1, city: 1, address: 1, picture: 1, role: 1,
                     isActive: 1, isBlocked: 1, createdAt: 1, lastLoginAt: 1, membershipStatus: 1, authProvider: 1,
                     addressCount: { $size: { $ifNull: ['$addresses', []] } },
                     totalOrders: { $ifNull: [{ $arrayElemAt: ['$stats.count', 0] }, 0] },
@@ -56,8 +68,9 @@ const getUsers = async (req, res) => {
         const result = users.map(u => ({
             _id: u._id,
             name: u.name || 'User',
-            email: u.email,
+            email: u.email || '',
             phone: u.phone || '',
+            phoneVerified: Boolean(u.phoneVerified),
             city: u.city || '',
             address: u.address || '',
             picture: u.picture || '',
@@ -90,7 +103,7 @@ const getUserDetail = async (req, res) => {
         const user = await UserModel.findById(userId).populate('membership');
         if (!user || user.isDeleted) return res.status(404).json({ message: "User not found", success: false });
 
-        const orders = await OrderModel.find({ $or: [{ userId: user._id }, { userEmail: user.email }] })
+        const orders = await OrderModel.find(ownOrdersFilter(user))
             .sort({ orderDate: -1 })
             .limit(200)
             .lean();

@@ -11,6 +11,7 @@ import {
 } from '@/lib/geo';
 import { API_ENDPOINTS, ApiError, apiJson } from '@/lib/api';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { TILE_OPTIONS, TILE_URL } from '@/lib/mapTiles';
 
 interface Props {
   initial: DeliveryLocation | null;
@@ -22,9 +23,9 @@ interface Props {
 
 type Step = 'search' | 'map' | 'details';
 
-const TILE_URL = (import.meta.env.VITE_MAP_TILE_URL as string) || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-const TILE_ATTRIBUTION = (import.meta.env.VITE_MAP_TILE_ATTRIBUTION as string) || '&copy; OpenStreetMap contributors';
 const FALLBACK_CENTER: GeoPoint = { lat: 23.0225, lng: 72.5714 };
+/** Same point for our purposes (~0.1 m) — avoids re-running address lookups for identical centres. */
+const samePoint = (a: GeoPoint, b: GeoPoint) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lng - b.lng) < 1e-6;
 
 const LABELS: { key: 'Home' | 'Work' | 'Other'; icon: React.ElementType }[] = [
   { key: 'Home', icon: Home },
@@ -68,7 +69,14 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
   const mapEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const accuracyCircle = useRef<L.Circle | null>(null);
+  const userDot = useRef<L.Marker | null>(null);
   const pendingView = useRef<{ p: GeoPoint; zoom: number } | null>(null);
+  const [tilesFailed, setTilesFailed] = useState(false);
+
+  /** Updates the centre only when it really moved (a new object every time re-ran the address lookup). */
+  const updateCenter = useCallback((p: GeoPoint) => {
+    setCenter((prev) => (samePoint(prev, p) ? prev : p));
+  }, []);
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -83,42 +91,64 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
   /* ------------------------------- Map ------------------------------- */
   useEffect(() => {
     if (step !== 'map' || !mapEl.current || mapRef.current) return;
+    const el = mapEl.current;
     const start = pendingView.current || { p: center, zoom: initial?.lat != null ? 17 : 15 };
-    const map = L.map(mapEl.current, { center: [start.p.lat, start.p.lng], zoom: start.zoom, zoomControl: false, attributionControl: true });
-    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
-    map.on('movestart', () => setIsDragging(true));
+    const map = L.map(el, { center: [start.p.lat, start.p.lng], zoom: start.zoom, zoomControl: false, attributionControl: true, zoomSnap: 0.5 });
+    const tiles = L.tileLayer(TILE_URL, TILE_OPTIONS).addTo(map);
+    let tileErrors = 0;
+    tiles.on('tileerror', () => { tileErrors += 1; if (tileErrors > 6) setTilesFailed(true); });
+    tiles.on('load', () => setTilesFailed(false));
+    // Only real finger / mouse movement lifts the pin. Programmatic moves (GPS, search, resize)
+    // used to toggle this too, which flickered the address and re-ran lookups in a loop.
+    map.on('dragstart', () => setIsDragging(true));
+    map.on('zoomstart', () => setIsDragging(true));
     map.on('moveend', () => {
       setIsDragging(false);
       const c = map.getCenter();
-      setCenter({ lat: c.lat, lng: c.lng });
+      updateCenter({ lat: c.lat, lng: c.lng });
     });
     mapRef.current = map;
     pendingView.current = null;
 
-    // Keep Leaflet's idea of the container size in sync with the layout, so the
-    // fixed centre pin always sits exactly on the coordinate we save.
+    // Keep Leaflet in sync with the container size (the sheet animates in, keyboards open…),
+    // but only when the size really changed, and keep the same centre under the fixed pin.
+    let last = { w: el.clientWidth, h: el.clientHeight };
     const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (!w || !h || (w === last.w && h === last.h)) return;
+      last = { w, h };
       const target = map.getCenter();
       map.invalidateSize({ pan: false });
       map.setView(target, map.getZoom(), { animate: false });
     });
-    ro.observe(mapEl.current);
+    ro.observe(el);
+    // First paint inside an animating dialog can measure 0 px: fix it on the next frames
+    const raf = requestAnimationFrame(() => map.invalidateSize({ pan: false }));
+    const t = setTimeout(() => map.invalidateSize({ pan: false }), 350);
 
     const c = map.getCenter();
-    setCenter({ lat: c.lat, lng: c.lng });
-    return () => { ro.disconnect(); map.remove(); mapRef.current = null; accuracyCircle.current = null; };
+    updateCenter({ lat: c.lat, lng: c.lng });
+    return () => {
+      cancelAnimationFrame(raf); clearTimeout(t); ro.disconnect(); map.remove();
+      mapRef.current = null; accuracyCircle.current = null; userDot.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   const flyTo = (p: GeoPoint, zoom = 18) => {
-    if (mapRef.current) {
-      mapRef.current.invalidateSize({ pan: false });
-      mapRef.current.setView([p.lat, p.lng], zoom, { animate: true });
+    const map = mapRef.current;
+    if (map) {
+      const far = map.distance(map.getCenter(), [p.lat, p.lng]) > 3000;
+      // long jumps: no animation (animating across a city loads hundreds of tiles)
+      map.setView([p.lat, p.lng], zoom, { animate: !far });
+    } else {
+      pendingView.current = { p, zoom };
+      updateCenter(p);
     }
-    else { pendingView.current = { p, zoom }; setCenter(p); }
   };
 
-  // Reverse-geocode when the pin settles
+  // Reverse-geocode when the pin settles (debounced; identical centres never re-run)
   useEffect(() => {
     if (step !== 'map' || isDragging) return;
     const ctrl = new AbortController();
@@ -131,17 +161,21 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
       } finally {
         if (!ctrl.signal.aborted) setResolving(false);
       }
-    }, 600);
+    }, 500);
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [center, isDragging, step]);
 
+  /** Blue dot = where the phone really is; the black pin = where we deliver. */
   const showAccuracy = useCallback((p: GeoPoint) => {
     const map = mapRef.current;
     if (!map) return;
     accuracyCircle.current?.remove();
-    if (p.accuracy && p.accuracy < 2000) {
-      accuracyCircle.current = L.circle([p.lat, p.lng], { radius: p.accuracy, color: '#0C831F', weight: 1, fillColor: '#0C831F', fillOpacity: 0.08 }).addTo(map);
+    accuracyCircle.current = null;
+    if (p.accuracy && p.accuracy < 3000) {
+      accuracyCircle.current = L.circle([p.lat, p.lng], { radius: p.accuracy, color: '#1A73E8', weight: 1, fillColor: '#1A73E8', fillOpacity: 0.1, interactive: false }).addTo(map);
     }
+    if (userDot.current) userDot.current.setLatLng([p.lat, p.lng]);
+    else userDot.current = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<span class="lp-user-dot"></span>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, keyboard: false }).addTo(map);
   }, []);
 
   /* ------------------------------- GPS ------------------------------- */
@@ -150,14 +184,22 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
     setLocating(true);
     setStep('map');
     try {
+      let moved = false;
       const p = await getPreciseLocation({
-        desiredAccuracy: 25,
-        maxWaitMs: 12000,
-        onProgress: (fix) => { setAccuracy(fix.accuracy ?? null); flyTo(fix); showAccuracy(fix); },
+        desiredAccuracy: 20,
+        maxWaitMs: 10000,
+        onProgress: (fix) => {
+          setAccuracy(fix.accuracy ?? null);
+          // zoom closer as the fix gets more precise
+          flyTo(fix, (fix.accuracy ?? 999) <= 60 ? 18 : (fix.accuracy ?? 999) <= 300 ? 17 : 15);
+          moved = true;
+          // wait for the map to exist when the map step was just opened
+          setTimeout(() => showAccuracy(fix), mapRef.current ? 0 : 250);
+        },
       });
       setAccuracy(p.accuracy ?? null);
-      flyTo(p);
-      showAccuracy(p);
+      if (!moved) flyTo(p);
+      setTimeout(() => showAccuracy(p), mapRef.current ? 0 : 250);
     } catch (e) {
       setGpsError(e instanceof GeoError ? e.code : 'unavailable');
     } finally {
@@ -169,6 +211,13 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
   useEffect(() => {
     if (autoDetect && !autoTried.current) { autoTried.current = true; locate(); }
   }, [autoDetect, locate]);
+
+  // The customer allowed location in the browser settings while the error was showing → try again
+  const prevPermission = useRef(permission);
+  useEffect(() => {
+    if (prevPermission.current !== 'granted' && permission === 'granted' && gpsError === 'denied') locate();
+    prevPermission.current = permission;
+  }, [permission, gpsError, locate]);
 
   /* ------------------------------ Search ------------------------------ */
   useEffect(() => {
@@ -237,7 +286,7 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
 
   return (
     <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/50 sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-white sm:h-[86vh] sm:max-h-[720px] sm:max-w-lg sm:rounded-2xl">
+      <div className="lp-sheet relative flex w-full flex-col overflow-hidden bg-white sm:max-w-lg sm:rounded-2xl">
         {/* Header */}
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-ink-200 px-2">
           <button
@@ -322,7 +371,12 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
         {step === 'map' && (
           <>
             <div className="relative flex-1">
-              <div ref={mapEl} className="absolute inset-0 z-0" />
+              <div ref={mapEl} className="absolute inset-0 z-0 bg-[#F2EFE9]" />
+              {tilesFailed && (
+                <div className="absolute inset-x-3 top-3 z-[600] rounded-lg bg-white/95 px-3 py-2 text-xs font-semibold text-ink-700 shadow-raise">
+                  Map pictures are slow on this network — you can still move the pin or search your address.
+                </div>
+              )}
 
               {/* Centre pin */}
               <div className="pointer-events-none absolute left-1/2 top-1/2 z-[500] -translate-x-1/2 -translate-y-full">
@@ -364,7 +418,7 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
                 </div>
               )}
 
-              <div className="flex items-start gap-3">
+              <div className="flex min-h-[76px] items-start gap-3">
                 <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-ink-900" />
                 <div className="min-w-0 flex-1">
                   {resolving || isDragging || !resolved ? (
@@ -378,9 +432,9 @@ const LocationPicker: React.FC<Props> = ({ initial, requireDetails, autoDetect, 
                       <p className="line-clamp-2 text-sm text-ink-500">{resolved.formattedAddress}</p>
                     </>
                   )}
-                  {accuracy != null && !isDragging && (
-                    <p className="mt-1 text-xs text-ink-500">GPS accuracy ±{Math.round(accuracy)} m{accuracy > 50 ? ' · move the pin to your door' : ''}</p>
-                  )}
+                  <p className={`mt-1 h-4 text-xs ${accuracy != null && accuracy > 80 ? 'font-semibold text-amber-700' : 'text-ink-500'}`}>
+                    {locating ? 'Finding your exact location…' : accuracy != null ? `GPS accuracy ±${Math.round(accuracy)} m${accuracy > 80 ? ' · drag the map to put the pin on your door' : ''}` : ''}
+                  </p>
                 </div>
                 <button onClick={() => setStep('search')} className="btn-link shrink-0 pt-1">Change</button>
               </div>

@@ -21,6 +21,8 @@ const storefrontView = (s) => ({
     heroTitle: s.heroTitle || '',
     heroSubtitle: s.heroSubtitle || '',
     heroImage: s.heroImage || '',
+    splashEnabled: s.splashEnabled !== false,
+    splashTagline: s.splashTagline || '',
     homeSections: Object.fromEntries(SECTION_KEYS.map((k) => [k, s.homeSections?.[k] !== false])),
     categoryImages: (s.categoryImages || []).filter((c) => c?.name && c?.image).map((c) => ({ name: c.name, image: c.image })),
     socialLinks: Object.fromEntries(SOCIAL_KEYS.map((k) => [k, s.socialLinks?.[k] || '']))
@@ -49,6 +51,7 @@ const baseView = (s) => ({
     storeLng: s.storeLng,
     deliveryRadiusKm: s.deliveryRadiusKm,
     estimatedDeliveryMins: s.estimatedDeliveryMins,
+    deliveryOtpEnabled: s.deliveryOtpEnabled !== false,
     ...storefrontView(s)
 });
 
@@ -66,7 +69,15 @@ const publicSettingsView = (s) => {
     };
 };
 
-const adminView = (s) => ({ ...baseView(s), isOpenNow: storeStatus(s).isOpenNow, updatedAt: s.updatedAt });
+const adminView = (s) => ({
+    ...baseView(s),
+    // Rider pay is internal — only the panel sees it
+    riderBasePay: s.riderBasePay ?? 25,
+    riderPerKmPay: s.riderPerKmPay ?? 5,
+    riderRadiusKm: s.riderRadiusKm ?? 8,
+    isOpenNow: storeStatus(s).isOpenNow,
+    updatedAt: s.updatedAt
+});
 
 const getPublicSettings = async (req, res) => {
     try {
@@ -102,6 +113,8 @@ const applyStorefront = (s, b) => {
         if (s.announcement.enabled && !s.announcement.text) return "Write the announcement text or switch it off";
     }
     if (b.heroTitle !== undefined) s.heroTitle = str(b.heroTitle, 120);
+    if (b.splashEnabled !== undefined) s.splashEnabled = Boolean(b.splashEnabled);
+    if (b.splashTagline !== undefined) s.splashTagline = str(b.splashTagline, 80);
     if (b.heroSubtitle !== undefined) s.heroSubtitle = str(b.heroSubtitle, 200);
     if (b.heroImage !== undefined) {
         const img = str(b.heroImage, 500);
@@ -191,12 +204,13 @@ const updateSettings = async (req, res) => {
         if (b.openingTime !== undefined) { if (!TIME_RE.test(b.openingTime)) return res.status(400).json({ message: "Invalid opening time", success: false }); s.openingTime = b.openingTime; }
         if (b.closingTime !== undefined) { if (!TIME_RE.test(b.closingTime)) return res.status(400).json({ message: "Invalid closing time", success: false }); s.closingTime = b.closingTime; }
 
-        const boolFields = ['isStoreOpen', 'codEnabled', 'onlinePaymentEnabled', 'enforceHours'];
+        const boolFields = ['isStoreOpen', 'codEnabled', 'onlinePaymentEnabled', 'enforceHours', 'deliveryOtpEnabled'];
         boolFields.forEach(k => { if (b[k] !== undefined) s[k] = Boolean(b[k]); });
 
         const numFields = {
             taxRate: [0, 50], deliveryFee: [0, 1000], freeDeliveryThreshold: [0, 100000],
-            minimumOrderValue: [0, 100000], deliveryRadiusKm: [0, 200], estimatedDeliveryMins: [5, 600]
+            minimumOrderValue: [0, 100000], deliveryRadiusKm: [0, 200], estimatedDeliveryMins: [5, 600],
+            riderBasePay: [0, 1000], riderPerKmPay: [0, 200], riderRadiusKm: [0, 100]
         };
         for (const [k, [min, max]] of Object.entries(numFields)) {
             if (b[k] !== undefined) {

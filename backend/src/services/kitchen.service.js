@@ -3,7 +3,7 @@ const OrderModel = require("../models/order.model");
 const { haversineKm, hasCoords } = require("../utils/geo.utils");
 
 /** Order statuses a kitchen is still working on. */
-const ACTIVE_STATUSES = ['Placed', 'Confirmed', 'Processing', 'Preparing', 'Out for Delivery'];
+const ACTIVE_STATUSES = ['Placed', 'Confirmed', 'Processing', 'Preparing', 'Ready', 'Out for Delivery'];
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const round2 = (n) => Math.round(n * 100) / 100;

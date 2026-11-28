@@ -28,6 +28,11 @@ export interface StoreSettings {
   storeLng: number | null;
   deliveryRadiusKm: number;
   estimatedDeliveryMins: number;
+  /** Rider must enter the customer's 4-digit code at the door */
+  deliveryOtpEnabled?: boolean;
+  /** Animated splash when the app opens */
+  splashEnabled: boolean;
+  splashTagline: string;
 
   // Home page (Admin → Home page)
   announcement: { enabled: boolean; text: string; link: string };
@@ -65,6 +70,9 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeLng: null,
   deliveryRadiusKm: 0,
   estimatedDeliveryMins: 35,
+  deliveryOtpEnabled: true,
+  splashEnabled: true,
+  splashTagline: '',
   announcement: { enabled: false, text: '', link: '' },
   heroTitle: '',
   heroSubtitle: '',

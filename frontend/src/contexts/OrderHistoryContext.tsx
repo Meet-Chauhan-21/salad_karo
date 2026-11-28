@@ -11,7 +11,7 @@ export interface OrderItem {
   image?: string;
 }
 
-export type OrderStatus = 'Pending Payment' | 'Placed' | 'Confirmed' | 'Preparing' | 'Out for Delivery' | 'Delivered' | 'Cancelled' | 'Processing';
+export type OrderStatus = 'Pending Payment' | 'Placed' | 'Confirmed' | 'Preparing' | 'Ready' | 'Out for Delivery' | 'Delivered' | 'Cancelled' | 'Processing';
 
 export interface Order {
   _id: string;
@@ -43,6 +43,14 @@ export interface Order {
   razorpayPaymentId?: string;
   /** Partner kitchen preparing the order */
   kitchenName?: string;
+  /** Delivery partner */
+  rider?: string | null;
+  riderName?: string;
+  riderPhone?: string;
+  pickedUpAt?: string;
+  /** 4-digit code the customer tells the rider at the door (customer's own view only) */
+  deliveryOtp?: string;
+  riderLocation?: { lat: number; lng: number; at: string };
 }
 
 interface OrderHistoryContextType {
@@ -63,7 +71,7 @@ export const OrderHistoryProvider: React.FC<{ children: ReactNode }> = ({ childr
   const [loading, setLoading] = useState(false);
 
   const fetchOrders = useCallback(async () => {
-    if (!user?.email) return;
+    if (!user?._id) return;
     setLoading(true);
     try {
       const data = await apiJson<{ orders: Order[] }>(API_ENDPOINTS.MY_ORDERS);
@@ -73,12 +81,12 @@ export const OrderHistoryProvider: React.FC<{ children: ReactNode }> = ({ childr
     } finally {
       setLoading(false);
     }
-  }, [user?.email]);
+  }, [user?._id]);
 
   useEffect(() => {
-    if (user?.email) fetchOrders();
+    if (user?._id) fetchOrders();
     else setOrders([]);
-  }, [user?.email, fetchOrders]);
+  }, [user?._id, fetchOrders]);
 
   const validOrders = useMemo(() => orders.filter((o) => o.status !== 'Cancelled'), [orders]);
 

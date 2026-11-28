@@ -6,6 +6,7 @@ const ORDER_STATUSES = [
     'Placed',
     'Confirmed',
     'Preparing',
+    'Ready',             // food packed, waiting for the delivery partner to pick it up
     'Out for Delivery',
     'Delivered',
     'Cancelled',
@@ -74,9 +75,10 @@ const OrderSchema = new Schema({
         ref: 'users',
         index: true
     },
+    // Empty for customers who signed in with their phone number
     userEmail: {
         type: String,
-        required: true,
+        default: '',
         index: true
     },
     userName: {
@@ -204,6 +206,39 @@ const OrderSchema = new Schema({
         default: []
     },
 
+    // ---- Delivery partner (rider) ----
+    rider: {
+        type: Schema.Types.ObjectId,
+        ref: 'users',
+        default: null,
+        index: true
+    },
+    riderName: { type: String, default: '' },
+    riderPhone: { type: String, default: '' },
+    riderAssignedAt: { type: Date },
+    pickedUpAt: { type: Date },
+    // 4-digit code the customer tells the rider at the door (Swiggy / Zomato style). Hidden from staff views.
+    deliveryOtp: { type: String, default: '', select: false },
+    // Last position the rider shared while carrying this order (live tracking)
+    riderLocation: {
+        type: new Schema({ lat: Number, lng: Number, at: Date }, { _id: false }),
+        default: undefined
+    },
+    // What the rider earns for this order (fixed when it is delivered)
+    riderEarning: { type: Number, default: 0, min: 0 },
+    // Kitchen → customer distance used for the rider's pay (km)
+    riderDistanceKm: { type: Number },
+    riderLog: {
+        type: [new Schema({
+            rider: { type: Schema.Types.ObjectId, ref: 'users', default: null },
+            riderName: { type: String, default: '' },
+            action: { type: String, enum: ['assigned', 'accepted', 'released', 'unassigned', 'picked_up', 'delivered'], required: true },
+            by: { type: String, default: 'system' },
+            at: { type: Date, default: Date.now }
+        }, { _id: false })],
+        default: []
+    },
+
     // Customer feedback after delivery (Zomato style)
     rating: {
         type: new Schema({
@@ -218,6 +253,7 @@ const OrderSchema = new Schema({
 OrderSchema.index({ orderDate: -1 });
 OrderSchema.index({ status: 1 });
 OrderSchema.index({ kitchen: 1, status: 1, orderDate: -1 });
+OrderSchema.index({ rider: 1, status: 1, orderDate: -1 });
 
 const OrderModel = mongoose.model("orders", OrderSchema);
 OrderModel.ORDER_STATUSES = ORDER_STATUSES;

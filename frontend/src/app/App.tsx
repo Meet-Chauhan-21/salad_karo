@@ -5,6 +5,7 @@ import { lazyWithRetry as lazy } from '@/lib/lazyWithRetry';
 import AppProviders from '@/app/providers';
 import { RouteErrorBoundary } from '@/components/common/ErrorBoundary';
 import ScrollToTop from '@/components/common/ScrollToTop';
+import SplashScreen from '@/components/common/SplashScreen';
 import BottomDock from '@/components/layout/BottomDock';
 import AdminRoute from '@/components/admin/AdminRoute';
 import Home from '@/pages/store/Home';
@@ -20,6 +21,7 @@ const OrderDetail = lazy(() => import('@/pages/account/OrderDetail'));
 const Profile = lazy(() => import('@/pages/account/Profile'));
 const Login = lazy(() => import('@/pages/auth/Login'));
 const Register = lazy(() => import('@/pages/auth/Register'));
+const StaffLogin = lazy(() => import('@/pages/auth/StaffLogin'));
 const About = lazy(() => import('@/pages/info/About'));
 const ReturnPolicy = lazy(() => import('@/pages/info/ReturnPolicy'));
 const RefundPolicy = lazy(() => import('@/pages/info/RefundPolicy'));
@@ -41,6 +43,9 @@ const AdminProfile = lazy(() => import('@/pages/admin/AdminProfile'));
 const AdminSettings = lazy(() => import('@/pages/admin/AdminSettings'));
 const AdminStorefront = lazy(() => import('@/pages/admin/AdminStorefront'));
 const AdminCoupons = lazy(() => import('@/pages/admin/AdminCoupons'));
+const AdminReviews = lazy(() => import('@/pages/admin/AdminReviews'));
+const AdminRiders = lazy(() => import('@/pages/admin/AdminRiders'));
+const RiderBoard = lazy(() => import('@/pages/admin/RiderBoard'));
 
 const PageLoader = () => (
   <div className="flex min-h-[60vh] items-center justify-center">
@@ -54,6 +59,7 @@ const store = (el: JSX.Element) => <AdminRoute roles={['admin', 'super_admin']}>
 const App = () => (
   <AppProviders>
     <ScrollToTop />
+    <SplashScreen />
     <RouteErrorBoundary>
       <Suspense fallback={<PageLoader />}>
         <Routes>
@@ -69,23 +75,28 @@ const App = () => (
           <Route path="/profile" element={<Profile />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/staff/login" element={<StaffLogin />} />
+          <Route path="/admin/login" element={<Navigate to="/staff/login" replace />} />
           <Route path="/about" element={<About />} />
           <Route path="/return-policy" element={<ReturnPolicy />} />
           <Route path="/refund-policy" element={<RefundPolicy />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/disclaimer" element={<Disclaimer />} />
 
-          {/* Admin panel: owner, store managers and kitchen partners */}
-          <Route path="/admin" element={<AdminRoute><AdminLayout /></AdminRoute>}>
+          {/* Admin panel: owner, store managers, kitchen partners and delivery partners */}
+          <Route path="/admin" element={<AdminRoute roles={['kitchen', 'delivery', 'admin', 'super_admin']}><AdminLayout /></AdminRoute>}>
             <Route index element={<Navigate to="dashboard" replace />} />
-            <Route path="dashboard" element={<AdminDashboard />} />
-            <Route path="orders" element={<AdminOrders />} />
+            <Route path="dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
+            <Route path="orders" element={<AdminRoute><AdminOrders /></AdminRoute>} />
+            <Route path="deliveries" element={<AdminRoute roles={['delivery']}><RiderBoard /></AdminRoute>} />
+            <Route path="delivery-partners" element={store(<AdminRiders />)} />
             <Route path="my-kitchen" element={<AdminRoute roles={['kitchen']}><AdminMyKitchen /></AdminRoute>} />
             <Route path="kitchens" element={store(<AdminKitchens />)} />
             <Route path="salads" element={store(<AdminSalads />)} />
             <Route path="memberships" element={store(<AdminMemberships />)} />
             <Route path="storefront" element={store(<AdminStorefront />)} />
             <Route path="coupons" element={store(<AdminCoupons />)} />
+            <Route path="reviews" element={store(<AdminReviews />)} />
             <Route path="users" element={store(<AdminUsers />)} />
             <Route path="users/:userId" element={store(<AdminUserDetail />)} />
             <Route path="team" element={<AdminRoute roles={['super_admin']}><AdminTeam /></AdminRoute>} />

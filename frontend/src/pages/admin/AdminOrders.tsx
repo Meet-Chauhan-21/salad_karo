@@ -14,25 +14,36 @@ import {
 import { Select } from '@/components/admin/Dropdown';
 import { useConfirm } from '@/components/admin/Confirm';
 import { googleMapsLink } from '@/lib/geo';
+import { API_ENDPOINTS, ApiError, apiJson } from '@/lib/api';
+import { useRiders, type Rider } from '@/pages/admin/AdminRiders';
 
 /* ------------------------------------------------------------------ */
 /*  Order flow                                                         */
 /* ------------------------------------------------------------------ */
 
-const FLOW = ['Placed', 'Confirmed', 'Preparing', 'Out for Delivery', 'Delivered'];
+const FLOW = ['Placed', 'Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered'];
 const NEXT: Record<string, { status: string; label: string }> = {
   Placed: { status: 'Confirmed', label: 'Accept order' },
   Confirmed: { status: 'Preparing', label: 'Start preparing' },
   Processing: { status: 'Preparing', label: 'Start preparing' },
-  Preparing: { status: 'Out for Delivery', label: 'Out for delivery' },
+  Preparing: { status: 'Ready', label: 'Food is ready' },
+  Ready: { status: 'Out for Delivery', label: 'Out for delivery' },
   'Out for Delivery': { status: 'Delivered', label: 'Mark delivered' },
+};
+/**
+ * Next one-tap action. Once a delivery partner has the order, the kitchen stops at "Ready" —
+ * the rider confirms pickup and delivery (with the customer's code) from their app.
+ */
+const nextFor = (o: AdminOrder, isKitchen: boolean) => {
+  if (isKitchen && o.rider && ['Ready', 'Out for Delivery'].includes(o.status)) return undefined;
+  return NEXT[o.status];
 };
 const KITCHEN_CAN_DECLINE = ['Placed', 'Confirmed', 'Processing'];
 
 const COLUMNS = [
   { key: 'new', title: 'New', icon: ShoppingBag, match: (s: string) => s === 'Placed', empty: 'No new orders' },
   { key: 'kitchen', title: 'In kitchen', icon: ChefHat, match: (s: string) => ['Confirmed', 'Processing', 'Preparing'].includes(s), empty: 'Nothing cooking' },
-  { key: 'delivery', title: 'Out for delivery', icon: Bike, match: (s: string) => s === 'Out for Delivery', empty: 'Nothing on the way' },
+  { key: 'delivery', title: 'Ready & on the way', icon: Bike, match: (s: string) => s === 'Ready' || s === 'Out for Delivery', empty: 'Nothing on the way' },
 ];
 
 const TABS = [
@@ -40,6 +51,7 @@ const TABS = [
   { value: 'Placed', label: 'New' },
   { value: 'Confirmed', label: 'Accepted' },
   { value: 'Preparing', label: 'Preparing' },
+  { value: 'Ready', label: 'Ready' },
   { value: 'Out for Delivery', label: 'Out for delivery' },
   { value: 'Delivered', label: 'Delivered' },
   { value: 'Cancelled', label: 'Cancelled' },
@@ -59,6 +71,7 @@ const PaymentBadge: React.FC<{ o: AdminOrder }> = ({ o }) =>
 const BULK_STATUS_OPTIONS = [
   { value: 'Confirmed', label: 'Accept', hint: 'Move to Accepted' },
   { value: 'Preparing', label: 'Preparing' },
+  { value: 'Ready', label: 'Ready for pickup' },
   { value: 'Out for Delivery', label: 'Out for delivery' },
   { value: 'Delivered', label: 'Delivered', hint: 'Cash orders are marked collected' },
   { value: 'Cancelled', label: 'Cancel orders' },
@@ -80,6 +93,7 @@ const AdminOrders: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [mobileCol, setMobileCol] = useState('new');
   const [declineFor, setDeclineFor] = useState<AdminOrder | null>(null);
+  const { data: riders = [] } = useRiders(!isKitchen);
 
   useEffect(() => { fetchOrders(true); }, [fetchOrders]);
   useEffect(() => { if (!isKitchen) fetchKitchens().catch(() => undefined); }, [isKitchen, fetchKitchens]);
@@ -194,6 +208,19 @@ const AdminOrders: React.FC = () => {
     }
   };
 
+  const assignRider = async (o: AdminOrder, riderId: string | null) => {
+    setBusyId(o._id);
+    try {
+      const res = await apiJson<{ message: string }>(API_ENDPOINTS.ASSIGN_ORDER_RIDER(o._id), { method: 'POST', body: { riderId } });
+      toast.success(res.message);
+      await fetchOrders(true);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not assign the delivery partner');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const decline = async (o: AdminOrder, reason: string) => {
     setBusyId(o._id);
     try {
@@ -209,7 +236,7 @@ const AdminOrders: React.FC = () => {
 
   /* ---------------- Board card ---------------- */
   const renderCard = (o: AdminOrder) => {
-    const next = NEXT[o.status];
+    const next = nextFor(o, isKitchen);
     return (
       <article key={o._id} className={`rounded-xl border bg-white ${isFresh(o) ? 'animate-new-order border-brand-300' : 'border-ink-200'}`}>
         <button onClick={() => setSelectedId(o._id)} className="block w-full px-4 pb-3 pt-3.5 text-left">
@@ -227,6 +254,7 @@ const AdminOrders: React.FC = () => {
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <PaymentBadge o={o} />
             {!isKitchen && (o.kitchenName ? <Badge color="slate"><ChefHat className="h-3 w-3" /> {o.kitchenName}</Badge> : <Badge color="amber">Unassigned</Badge>)}
+            {o.riderName ? <Badge color="violet"><Bike className="h-3 w-3" /> {o.riderName}</Badge> : ['Preparing', 'Ready'].includes(o.status) ? <Badge color="slate"><Bike className="h-3 w-3" /> Finding rider</Badge> : null}
           </div>
         </button>
         {next && (
@@ -398,7 +426,7 @@ const AdminOrders: React.FC = () => {
           ) : (
             <ul className="divide-y divide-ink-100">
               {pager.pageItems.map((o) => {
-                const next = NEXT[o.status];
+                const next = nextFor(o, isKitchen);
                 const isChecked = checked.has(o._id);
                 return (
                   <li key={o._id} className={`flex gap-2 py-4 pr-4 transition-colors sm:gap-3 ${canBulk ? 'pl-2 sm:pl-3' : 'pl-4'} ${isChecked ? 'bg-brand-50/60' : 'hover:bg-ink-50/60'}`}>
@@ -444,6 +472,8 @@ const AdminOrders: React.FC = () => {
           onClose={() => setSelectedId(null)}
           onChange={changeStatus}
           onAssign={assign}
+          riders={riders}
+          onAssignRider={assignRider}
           onDecline={() => setDeclineFor(selected)}
           onDelete={isSuperAdmin && ['Delivered', 'Cancelled'].includes(selected.status) ? () => deleteOne(selected) : undefined}
           onRetryRefund={async () => {
@@ -487,17 +517,22 @@ const OrderDrawer: React.FC<{
   onClose: () => void;
   onChange: (o: AdminOrder, status: string, paymentStatus?: string) => void;
   onAssign: (o: AdminOrder, kitchenId: string | null) => void;
+  riders: Rider[];
+  onAssignRider: (o: AdminOrder, riderId: string | null) => void;
   onDecline: () => void;
   onDelete?: () => void;
   onRetryRefund?: () => void;
-}> = ({ order: o, busy, isKitchen, kitchens, onClose, onChange, onAssign, onDecline, onDelete, onRetryRefund }) => {
+}> = ({ order: o, busy, isKitchen, kitchens, riders, onClose, onChange, onAssign, onAssignRider, onDecline, onDelete, onRetryRefund }) => {
   const confirm = useConfirm();
   const loc = o.deliveryLocation;
   const mapUrl = googleMapsLink(loc?.lat, loc?.lng);
-  const next = NEXT[o.status];
+  const next = nextFor(o, isKitchen);
+  const hasFood = o.items.some((i) => i.itemType !== 'membership');
   const phone = (o.userPhone || '').replace(/\D/g, '').slice(-10);
   const closed = ['Delivered', 'Cancelled'].includes(o.status);
-  const statusOptions = isKitchen ? ['Confirmed', 'Preparing', 'Out for Delivery', 'Delivered'] : [...FLOW, 'Cancelled'];
+  const statusOptions = isKitchen
+    ? (o.rider ? ['Confirmed', 'Preparing', 'Ready'] : ['Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered'])
+    : [...FLOW, 'Cancelled'];
 
   return (
     <Drawer
@@ -624,6 +659,52 @@ const OrderDrawer: React.FC<{
               <ul className="mt-2 space-y-0.5 text-xs text-ink-500">
                 {o.kitchenLog.slice(-4).map((l, i) => (
                   <li key={i}>{formatDateTime(l.at)} · {l.action === 'rejected' ? `Declined by ${l.kitchenName}` : l.action === 'unassigned' ? 'Unassigned' : `Sent to ${l.kitchenName}`}{l.by && l.action !== 'rejected' ? ` (${l.by})` : l.action === 'rejected' && l.by?.includes('—') ? ` — ${l.by.split('—')[1].trim()}` : ''}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {/* Delivery partner */}
+        {hasFood && o.status !== 'Pending Payment' && (
+          <section className="px-5 py-4">
+            <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-400">Delivery partner</h3>
+            {o.riderName ? (
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-ink-900">🛵 {o.riderName}</p>
+                  <p className="text-xs text-ink-500">
+                    {o.pickedUpAt ? `Picked up ${timeAgo(o.pickedUpAt)}` : o.riderAssignedAt ? `Assigned ${timeAgo(o.riderAssignedAt)} · on the way to the kitchen` : ''}
+                    {!isKitchen && o.status === 'Delivered' && o.riderEarning ? ` · earned ${formatINR(o.riderEarning)}` : ''}
+                  </p>
+                </div>
+                {o.riderPhone && <a href={`tel:+91${o.riderPhone}`} className="btn btn-sm btn-secondary shrink-0"><Phone className="h-4 w-4" /> Call</a>}
+              </div>
+            ) : (
+              <p className="text-sm text-ink-600">{closed ? 'Delivered without a delivery partner' : isKitchen ? 'No rider yet — online delivery partners nearby can accept it. You can also deliver it yourself.' : 'No rider yet — nearby online riders see this order and can accept it.'}</p>
+            )}
+            {!isKitchen && !closed && o.status !== 'Out for Delivery' && (
+              <div className="mt-2">
+                <Select
+                  ariaLabel="Assign delivery partner"
+                  disabled={busy}
+                  value={o.rider || 'none'}
+                  onChange={(v) => onAssignRider(o, v === 'none' ? null : v)}
+                  options={[
+                    { value: 'none', label: riders.length ? 'No rider (riders can accept it)' : 'No delivery partners yet' },
+                    ...riders.filter((r) => !r.isBlocked).map((r) => ({
+                      value: r._id,
+                      label: r.name,
+                      hint: r.isOnline ? (r.stats.active ? `Online · ${r.stats.active} active` : 'Online · free') : 'Offline',
+                    })),
+                  ]}
+                />
+              </div>
+            )}
+            {!isKitchen && !!o.riderLog?.length && (
+              <ul className="mt-2 space-y-0.5 text-xs text-ink-500">
+                {o.riderLog.slice(-4).map((l, i) => (
+                  <li key={i}>{formatDateTime(l.at)} · {({ assigned: 'Assigned to', accepted: 'Accepted by', released: 'Released by', unassigned: 'Taken from', picked_up: 'Picked up by', delivered: 'Delivered by' } as Record<string, string>)[l.action] || l.action} {l.riderName}</li>
                 ))}
               </ul>
             )}

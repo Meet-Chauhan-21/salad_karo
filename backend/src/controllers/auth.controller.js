@@ -60,48 +60,13 @@ const sendSession = async (req, res, user, status = 200, message = "Login succes
 /*  Email / password                                                   */
 /* ------------------------------------------------------------------ */
 
-const signup = async (req, res) => {
-    try {
-        const name = str(req.body?.name, 80);
-        const email = normalizeEmail(req.body?.email);
-        const password = typeof req.body?.password === "string" ? req.body.password : "";
-        const phone = normalizePhone(req.body?.phone);
-        const city = str(req.body?.city, 80);
-        const address = str(req.body?.address, 400);
+/** Customers now sign in with their phone number (OTP) or Google; email + password sign-up is gone. */
+const signup = (req, res) =>
+    res.status(410).json({ success: false, message: "Sign up with your mobile number (OTP) or Google." });
 
-        if (!name || name.length < 2) return res.status(400).json({ message: "Please enter your full name", success: false });
-        if (!isValidEmail(email)) return res.status(400).json({ message: "Please enter a valid email", success: false });
-        const pwError = validatePassword(password);
-        if (pwError) return res.status(400).json({ message: pwError, success: false });
-        if (phone && !isValidPhone(phone)) return res.status(400).json({ message: "Please enter a valid 10-digit mobile number", success: false });
-
-        const existing = await UserModel.findOne({ email });
-        if (existing) {
-            return res.status(409).json({ message: "An account with this email already exists. Please login.", success: false });
-        }
-
-        const user = await UserModel.create({
-            name,
-            email,
-            phone,
-            city,
-            address,
-            password: await bcrypt.hash(password, BCRYPT_ROUNDS),
-            authProvider: "local",
-            hasPassword: true,
-            role: "user"
-        });
-
-        return sendSession(req, res, user, 201, "Registration successful");
-    } catch (err) {
-        if (err?.code === 11000) {
-            return res.status(409).json({ message: "An account with this email already exists. Please login.", success: false });
-        }
-        console.error("Signup error:", err);
-        res.status(500).json({ message: "Internal server error", success: false });
-    }
-};
-
+/**
+ * Email + password login — only for team accounts (owner, managers, kitchen partners, riders).
+ */
 const login = async (req, res) => {
     try {
         const email = normalizeEmail(req.body?.email);
@@ -143,6 +108,9 @@ const login = async (req, res) => {
 
         const stateErr = accountStateError(user);
         if (stateErr) return res.status(stateErr.status).json({ message: stateErr.message, success: false });
+        if (normalizeRole(user.role) === "user") {
+            return res.status(403).json({ message: "Customers sign in with their mobile number (OTP) or Google.", success: false, code: "CUSTOMER_PASSWORD_LOGIN" });
+        }
 
         if (user.failedLogins || user.lockUntil) await UserModel.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockUntil: null } });
         return sendSession(req, res, user);
@@ -159,7 +127,7 @@ const login = async (req, res) => {
 const googleLogin = async (req, res) => {
     try {
         if (!GOOGLE_CLIENT_IDS.length) {
-            return res.status(503).json({ message: "Google sign-in is not set up yet. Please use email and password.", success: false });
+            return res.status(503).json({ message: "Google sign-in is not set up yet. Please use your mobile number.", success: false });
         }
         const idToken = str(req.body?.credential || req.body?.token, 4096);
         if (!idToken) {
@@ -226,7 +194,7 @@ const googleLogin = async (req, res) => {
         }
 
         return sendSession(req, res, user, isNewUser ? 201 : 200,
-            isNewUser ? "Welcome to Salad Karo!" : passwordRemoved ? "Signed in with Google. For your security, set a new password from Account if you also want to log in with email." : "Login successful",
+            isNewUser ? "Welcome to Salad Karo!" : "Login successful",
             { isNewUser, passwordRemoved });
     } catch (err) {
         console.error("Google Auth Error:", err);
@@ -321,12 +289,17 @@ const updateProfile = async (req, res) => {
         if (phone !== undefined) {
             const v = normalizePhone(phone);
             if (v && !isValidPhone(v)) return res.status(400).json({ message: "Please enter a valid 10-digit mobile number", success: false });
+            // A verified number (used to log in) can only be changed by verifying the new one with an OTP
+            if (user.phoneVerified && v !== user.phone) {
+                return res.status(400).json({ message: "Verify your new number with an OTP to change it", success: false, code: "PHONE_VERIFY_REQUIRED" });
+            }
             user.phone = v;
         }
         if (city !== undefined) user.city = str(city, 80);
         if (address !== undefined) user.address = str(address, 400);
 
         await user.save();
+        if (user.kitchen) await user.populate("kitchen", "name");
         res.status(200).json({ message: "Profile updated successfully", success: true, user: toSafeUser(user) });
     } catch (err) {
         console.error("Update profile error:", err);
@@ -486,6 +459,8 @@ const googleRegisterRemoved = (req, res) =>
     res.status(410).json({ success: false, message: "This endpoint was removed. Use /api/auth/google." });
 
 module.exports = {
+    sendSession,
+    accountStateError,
     signup,
     login,
     logout,

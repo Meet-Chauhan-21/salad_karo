@@ -5,6 +5,7 @@ import App from '@/app/App';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { reloadOnceForNewBuild } from '@/lib/lazyWithRetry';
 import '@/styles/index.css';
+import '@/styles/animations.css';
 import { GOOGLE_CLIENT_ID } from '@/lib/google';
 
 

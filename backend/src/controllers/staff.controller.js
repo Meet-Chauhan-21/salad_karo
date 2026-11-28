@@ -14,12 +14,38 @@ const {
 
 /**
  * Staff accounts = everyone who can open the admin panel:
- *   super_admin (platform owner) · admin (store manager) · kitchen (partner kitchen login)
+ *   super_admin (platform owner) · admin (store manager) · kitchen (partner kitchen login) · delivery (rider)
+ * Owner / managers log in with email + password. Kitchen partners and riders can log in with
+ * their mobile number (OTP), an email + password, or both.
  */
 const BCRYPT_ROUNDS = 12;
-const STAFF_ROLES = ['kitchen', 'admin', 'super_admin', 'super admin'];
-const ASSIGNABLE_ROLES = ['kitchen', 'admin', 'super_admin'];
-const ROLE_NAME = { super_admin: 'Super Admin', admin: 'Admin', kitchen: 'Kitchen partner' };
+const STAFF_ROLES = ['kitchen', 'delivery', 'admin', 'super_admin', 'super admin'];
+const ASSIGNABLE_ROLES = ['kitchen', 'delivery', 'admin', 'super_admin'];
+const ROLE_NAME = { super_admin: 'Super Admin', admin: 'Admin', kitchen: 'Kitchen partner', delivery: 'Delivery partner' };
+const VEHICLES = ['bike', 'scooter', 'cycle', 'ev', 'other'];
+/** Roles that may log in with only a mobile number (OTP). */
+const PHONE_LOGIN_ROLES = ['kitchen', 'delivery'];
+
+/** Rider vehicle fields from the request body (only the ones sent). */
+const readRiderFields = (b = {}, current = {}) => ({
+    vehicleType: VEHICLES.includes(b.vehicleType) ? b.vehicleType : (current.vehicleType || 'bike'),
+    vehicleNumber: b.vehicleNumber !== undefined ? str(b.vehicleNumber, 20).toUpperCase() : (current.vehicleNumber || ''),
+    isOnline: Boolean(current.isOnline),
+    onlineSince: current.onlineSince,
+    lat: current.lat,
+    lng: current.lng,
+    locationAt: current.locationAt
+});
+
+/** A verified number can belong to one account only. Returns an error message or null. */
+const phoneTakenMessage = async (phone, excludeId) => {
+    if (!phone) return null;
+    const taken = await UserModel.findOne({ phone, phoneVerified: true, isDeleted: { $ne: true }, ...(excludeId ? { _id: { $ne: excludeId } } : {}) }).select('role name').lean();
+    if (!taken) return null;
+    return normalizeRole(taken.role) === 'user'
+        ? "This mobile number already belongs to a customer account. Use a different number."
+        : `This mobile number is already used by ${taken.name || 'another team member'}.`;
+};
 
 const staffView = (u) => ({
     _id: u._id,
@@ -30,8 +56,15 @@ const staffView = (u) => ({
     city: u.city || '',
     address: u.address || '',
     picture: u.picture || '',
+    phoneVerified: Boolean(u.phoneVerified),
     role: normalizeRole(u.role),
     kitchen: u.kitchen ? { _id: String(u.kitchen._id || u.kitchen), name: u.kitchen.name || '' } : null,
+    rider: normalizeRole(u.role) === 'delivery' ? {
+        vehicleType: u.rider?.vehicleType || 'bike',
+        vehicleNumber: u.rider?.vehicleNumber || '',
+        isOnline: Boolean(u.rider?.isOnline),
+        locationAt: u.rider?.locationAt || null
+    } : null,
     isBlocked: Boolean(u.isBlocked),
     isActive: u.isActive !== false,
     hasPassword: u.hasPassword !== false,
@@ -176,12 +209,19 @@ const createAdmin = async (req, res) => {
         const password = typeof req.body?.password === "string" ? req.body.password : "";
         const phone = normalizePhone(req.body?.phone);
         const role = parseRole(req.body?.role) || 'admin';
+        const phoneLogin = PHONE_LOGIN_ROLES.includes(role);
 
         if (name.length < 2) return res.status(400).json({ message: "Name is required", success: false });
-        if (!isValidEmail(email)) return res.status(400).json({ message: "Enter a valid email address", success: false });
-        const pwError = validatePassword(password);
-        if (pwError) return res.status(400).json({ message: pwError, success: false });
         if (phone && !isValidPhone(phone)) return res.status(400).json({ message: "Enter a valid 10-digit mobile number", success: false });
+        if (email && !isValidEmail(email)) return res.status(400).json({ message: "Enter a valid email address", success: false });
+        if (!phoneLogin && !email) return res.status(400).json({ message: "Enter a valid email address", success: false });
+        if (phoneLogin && !email && !phone) {
+            return res.status(400).json({ message: "Add a mobile number (they log in with an OTP) or an email + password", success: false });
+        }
+        if (email) {
+            const pwError = validatePassword(password);
+            if (pwError) return res.status(400).json({ message: pwError, success: false });
+        }
 
         let kitchen = null;
         if (role === 'kitchen') {
@@ -189,30 +229,38 @@ const createAdmin = async (req, res) => {
             if (!kitchen) return;
         }
 
-        const existing = await UserModel.findOne({ email });
+        const existing = email ? await UserModel.findOne({ email }) : null;
         if (existing && !existing.isDeleted) {
             if (normalizeRole(existing.role) === 'user') {
                 return res.status(409).json({ message: "A customer account already uses this email. Use a different email.", success: false });
             }
             return res.status(409).json({ message: "A team member with this email already exists", success: false });
         }
+        const phoneErr = await phoneTakenMessage(phone, existing?._id);
+        if (phoneErr) return res.status(409).json({ message: phoneErr, success: false });
 
-        const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
         const fields = {
             name, phone, role,
+            phoneVerified: Boolean(phone),
             kitchen: kitchen ? kitchen._id : null,
-            password: hashedPassword,
-            hasPassword: true,
-            authProvider: 'local'
+            hasPassword: Boolean(email),
+            authProvider: email ? 'local' : 'phone',
+            rider: role === 'delivery' ? readRiderFields(req.body) : undefined
         };
+        if (email) fields.password = await bcrypt.hash(password, BCRYPT_ROUNDS);
         let admin;
 
-        if (existing && existing.isDeleted) {
-            existing.set({ ...fields, isDeleted: false, isBlocked: false, isActive: true });
-            existing.tokenVersion = (existing.tokenVersion || 0) + 1;
-            admin = await existing.save();
-        } else {
-            admin = await UserModel.create({ email, ...fields });
+        try {
+            if (existing && existing.isDeleted) {
+                existing.set({ ...fields, isDeleted: false, isBlocked: false, isActive: true });
+                existing.tokenVersion = (existing.tokenVersion || 0) + 1;
+                admin = await existing.save();
+            } else {
+                admin = await UserModel.create(email ? { email, ...fields } : fields);
+            }
+        } catch (e) {
+            if (e?.code === 11000) return res.status(409).json({ message: "This email or mobile number is already used by another account", success: false });
+            throw e;
         }
 
         await admin.populate('kitchen', 'name');
@@ -257,6 +305,7 @@ const updateAdmin = async (req, res) => {
         const isSelf = String(target._id) === String(req.user._id);
         const { name, email, phone, role, password, kitchenId } = req.body || {};
         let credentialsChanged = false;
+        const roleAfter = role !== undefined ? parseRole(role) : normalizeRole(target.role);
 
         if (name !== undefined) {
             const v = str(name, 80);
@@ -266,7 +315,15 @@ const updateAdmin = async (req, res) => {
         if (phone !== undefined) {
             const v = normalizePhone(phone);
             if (v && !isValidPhone(v)) return res.status(400).json({ message: "Enter a valid 10-digit mobile number", success: false });
-            target.phone = v;
+            if (v !== target.phone) {
+                const phoneErr = await phoneTakenMessage(v, target._id);
+                if (phoneErr) return res.status(409).json({ message: phoneErr, success: false });
+                // The owner vouches for numbers they type for team logins (used for OTP login)
+                target.phone = v;
+                target.phoneVerified = Boolean(v);
+                credentialsChanged = true;
+            }
+            if (!v && !target.email) return res.status(400).json({ message: "Keep a mobile number or add an email — otherwise they can't log in", success: false });
         }
 
         if (email !== undefined && String(email).trim() !== "") {
@@ -307,16 +364,28 @@ const updateAdmin = async (req, res) => {
             target.kitchen = null;
         }
 
+        if (roleAfter === 'delivery') {
+            target.rider = readRiderFields(req.body, target.rider ? target.rider.toObject?.() || target.rider : {});
+        } else if (target.rider) {
+            target.rider = undefined;
+        }
+
         if (typeof password === "string" && password.length > 0) {
             if (isSelf) return res.status(400).json({ message: "Change your own password from My Profile → Login & Security", success: false });
             const pwError = validatePassword(password);
             if (pwError) return res.status(400).json({ message: pwError, success: false });
+            if (!target.email) return res.status(400).json({ message: "Add a login email before setting a password", success: false });
             target.password = await bcrypt.hash(password, BCRYPT_ROUNDS);
             target.hasPassword = true;
             credentialsChanged = true;
         }
 
-        await target.save();
+        try {
+            await target.save();
+        } catch (e) {
+            if (e?.code === 11000) return res.status(409).json({ message: "This email or mobile number is already used by another account", success: false });
+            throw e;
+        }
         if (credentialsChanged) await revokeAllSessions(target._id);
 
         const fresh = await UserModel.findById(target._id).populate('kitchen', 'name');

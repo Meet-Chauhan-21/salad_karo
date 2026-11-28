@@ -11,12 +11,13 @@ interface LikesContextValue {
 
 export const LikesContext = createContext<LikesContextValue | undefined>(undefined);
 
-const storageKeyForUser = (email: string) => `skfb_likes_${email.toLowerCase()}`;
+const storageKeyForUser = (key: string) => `skfb_likes_${key.toLowerCase()}`;
 
 /** Favourites are stored per user on this device. */
 export const LikesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
-  const email = user?.email;
+  // Older versions keyed favourites by email; phone accounts have no email, so fall back to the id
+  const email = user?.email || user?._id;
   const [likedProductIds, setLikedProductIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {

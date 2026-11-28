@@ -153,7 +153,7 @@ const getAllSubscriptions = async (req, res) => {
                 id: user._id,
                 userId: user._id,
                 userName: user.name,
-                userEmail: user.email,
+                userEmail: user.email || '',
                 userPhone: user.phone,
                 planName: user.membership.planName,
                 planType: user.membership.planType,

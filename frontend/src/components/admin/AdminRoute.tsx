@@ -14,7 +14,7 @@ interface AdminRouteProps {
  * (every admin API checks the role stored in the database); this only decides what to render.
  */
 const AdminRoute: React.FC<AdminRouteProps> = ({ children, roles = ['kitchen', 'admin', 'super_admin'] }) => {
-  const { user, isVerified, isStaff, isKitchen } = useAuth();
+  const { user, isVerified, isStaff, isKitchen, isRider } = useAuth();
   const location = useLocation();
 
   // Wait for the server to confirm the session before showing admin UI.
@@ -27,10 +27,10 @@ const AdminRoute: React.FC<AdminRouteProps> = ({ children, roles = ['kitchen', '
     );
   }
 
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user) return <Navigate to="/staff/login" replace state={{ from: location.pathname }} />;
   if (!isStaff) return <Navigate to="/" replace />;
   if (!roles.includes(user.role as Exclude<UserRole, 'user'>)) {
-    return <Navigate to={isKitchen ? '/admin/orders' : '/admin/dashboard'} replace />;
+    return <Navigate to={isRider ? '/admin/deliveries' : isKitchen ? '/admin/orders' : '/admin/dashboard'} replace />;
   }
 
   return <>{children}</>;

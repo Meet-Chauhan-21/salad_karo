@@ -25,10 +25,10 @@ const revenueMatch = {
 
 const SALES = { status: { $nin: ['Pending Payment', 'Cancelled'] } };
 
-/** Dashboard period from ?range= (days). */
+/** Dashboard period from ?range= (days). 1 = today only (compared with yesterday). */
 const readRange = (req) => {
     const n = Number(req.query?.range);
-    const range = [7, 30, 90].includes(n) ? n : 7;
+    const range = [1, 7, 30, 90].includes(n) ? n : 7;
     const today = startOfTodayIST();
     const curStart = new Date(today.getTime() - (range - 1) * DAY_MS);
     const prevStart = new Date(curStart.getTime() - range * DAY_MS);

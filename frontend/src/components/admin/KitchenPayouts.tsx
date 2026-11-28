@@ -8,7 +8,8 @@ import { API_ENDPOINTS, ApiError, apiJson } from '@/lib/api';
 
 export interface Payout { _id: string; amount: number; method: string; reference: string; note: string; paidAt: string; by: string }
 export interface PayoutData {
-  kitchen: { _id: string; name: string; commissionPercent: number };
+  kitchen?: { _id: string; name: string; commissionPercent: number };
+  rider?: { _id: string; name: string; phone: string };
   summary: { earnings: number; paidOut: number; balanceDue: number; deliveredOrders: number; lastPayoutAt: string | null };
   payouts: Payout[];
 }
@@ -35,7 +36,7 @@ export const PayoutSummary: React.FC<{ summary: PayoutData['summary'] }> = ({ su
 
 export const PayoutList: React.FC<{ payouts: Payout[]; onDelete?: (p: Payout) => void }> = ({ payouts, onDelete }) =>
   !payouts.length ? (
-    <EmptyState icon={Wallet} title="No payouts yet" description="Payments to the kitchen will be listed here." />
+    <EmptyState icon={Wallet} title="No payouts yet" description="Payments will be listed here." />
   ) : (
     <ul className="divide-y divide-ink-100">
       {payouts.map((p) => (
@@ -61,8 +62,10 @@ const dayOptions = () => Array.from({ length: 8 }, (_, i) => {
   return { value: String(i), label: i === 0 ? 'Today' : i === 1 ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) };
 });
 
-/** Owner / managers: a kitchen's payouts. Only the owner can record or remove one. */
-export const PayoutsDrawer: React.FC<{ kitchenId: string; kitchenName: string; canEdit: boolean; onClose: () => void; onChanged?: () => void }> = ({ kitchenId, kitchenName, canEdit, onClose, onChanged }) => {
+/** Owner / managers: a kitchen's (or delivery partner's) payouts. Only the owner can record or remove one. */
+export const PayoutsDrawer: React.FC<{ kitchenId: string; kitchenName: string; canEdit: boolean; onClose: () => void; onChanged?: () => void; kind?: 'kitchen' | 'rider' }> = ({ kitchenId, kitchenName, canEdit, onClose, onChanged, kind = 'kitchen' }) => {
+  const listUrl = kind === 'rider' ? API_ENDPOINTS.RIDER_PAYOUTS(kitchenId) : API_ENDPOINTS.KITCHEN_PAYOUTS(kitchenId);
+  const itemUrl = (payoutId: string) => (kind === 'rider' ? API_ENDPOINTS.RIDER_PAYOUT(kitchenId, payoutId) : API_ENDPOINTS.KITCHEN_PAYOUT(kitchenId, payoutId));
   const confirm = useConfirm();
   const [data, setData] = useState<PayoutData | null>(null);
   const [adding, setAdding] = useState(false);
@@ -71,11 +74,11 @@ export const PayoutsDrawer: React.FC<{ kitchenId: string; kitchenName: string; c
 
   const load = useCallback(async () => {
     try {
-      setData(await apiJson<PayoutData>(API_ENDPOINTS.KITCHEN_PAYOUTS(kitchenId)));
+      setData(await apiJson<PayoutData>(listUrl));
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'Could not load payouts');
     }
-  }, [kitchenId]);
+  }, [listUrl]);
   useEffect(() => { load(); }, [load]);
 
   const save = async (e: React.FormEvent) => {
@@ -87,7 +90,7 @@ export const PayoutsDrawer: React.FC<{ kitchenId: string; kitchenName: string; c
       const paidAt = new Date();
       paidAt.setDate(paidAt.getDate() - Number(f.day));
       if (f.day !== '0') paidAt.setHours(12, 0, 0, 0);
-      const res = await apiJson<PayoutData & { message: string }>(API_ENDPOINTS.KITCHEN_PAYOUTS(kitchenId), {
+      const res = await apiJson<PayoutData & { message: string }>(listUrl, {
         method: 'POST',
         body: { amount, method: f.method, reference: f.reference.trim(), note: f.note.trim(), paidAt: paidAt.toISOString() },
       });
@@ -106,7 +109,7 @@ export const PayoutsDrawer: React.FC<{ kitchenId: string; kitchenName: string; c
   const remove = async (p: Payout) => {
     if (!(await confirm({ title: `Remove ${formatINR(p.amount)} payout?`, description: 'Use this only if it was entered by mistake. The balance due goes up again.', confirmLabel: 'Remove', tone: 'danger' }))) return;
     try {
-      const res = await apiJson<PayoutData>(API_ENDPOINTS.KITCHEN_PAYOUT(kitchenId, p._id), { method: 'DELETE' });
+      const res = await apiJson<PayoutData>(itemUrl(p._id), { method: 'DELETE' });
       setData(res);
       toast.success('Payout removed');
       onChanged?.();
@@ -120,7 +123,7 @@ export const PayoutsDrawer: React.FC<{ kitchenId: string; kitchenName: string; c
   return (
     <Drawer
       title={`Payouts · ${kitchenName}`}
-      subtitle={data ? `${data.summary.deliveredOrders} delivered orders · ${data.kitchen.commissionPercent}% commission` : undefined}
+      subtitle={data ? `${data.summary.deliveredOrders} delivered orders${data.kitchen ? ` · ${data.kitchen.commissionPercent}% commission` : ''}` : undefined}
       onClose={onClose}
       footer={canEdit && !adding ? (
         <Button className="w-full" icon={Plus} onClick={() => { setAdding(true); setF((p) => ({ ...p, amount: due > 0 ? String(Math.round(due)) : '' })); }}>Record a payout</Button>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { UserPlus, Search, Pencil, Ban, UserCheck, Trash2, LogOut, Eye, EyeOff, Wand2, Copy, ShieldCheck, ChefHat, Crown } from 'lucide-react';
+import { UserPlus, Search, Pencil, Ban, UserCheck, Trash2, LogOut, Eye, EyeOff, Wand2, Copy, ShieldCheck, ChefHat, Crown, Bike } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   PageHeader, StatGroup, StatCard, Badge, EmptyState, LoadingBlock, Button, Field, Avatar, Modal, Tabs, Notice,
@@ -12,24 +12,29 @@ import { API_ENDPOINTS, ApiError, apiJson } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAdminData } from '@/contexts/AdminDataContext';
 
-type Role = 'kitchen' | 'admin' | 'super_admin';
+type Role = 'kitchen' | 'delivery' | 'admin' | 'super_admin';
 
 interface Member {
   _id: string; name: string; email: string; phone: string; picture?: string; role: Role;
   kitchen: { _id: string; name: string } | null;
+  rider?: { vehicleType: string; vehicleNumber: string; isOnline: boolean } | null;
   isBlocked: boolean; isActive: boolean; lastLoginAt: string | null; createdAt: string;
 }
 
-type FormState = { name: string; email: string; phone: string; role: Role; kitchenId: string; password: string };
-const EMPTY: FormState = { name: '', email: '', phone: '', role: 'kitchen', kitchenId: '', password: '' };
+type FormState = { name: string; email: string; phone: string; role: Role; kitchenId: string; password: string; vehicleType: string; vehicleNumber: string };
+const EMPTY: FormState = { name: '', email: '', phone: '', role: 'kitchen', kitchenId: '', password: '', vehicleType: 'bike', vehicleNumber: '' };
+/** Kitchen and delivery partners can log in with just their mobile number (OTP). */
+const PHONE_LOGIN: Role[] = ['kitchen', 'delivery'];
 
 export const ROLES: { value: Role; title: string; text: string; icon: React.ElementType }[] = [
   { value: 'kitchen', title: 'Kitchen partner', text: 'Sees only their kitchen’s orders. Accepts, cooks and delivers.', icon: ChefHat },
+  { value: 'delivery', title: 'Delivery partner', text: 'Accepts nearby deliveries, shares live location, earns per order.', icon: Bike },
   { value: 'admin', title: 'Store manager', text: 'All orders, menu, plans and customers. Can’t manage the team.', icon: ShieldCheck },
   { value: 'super_admin', title: 'Super Admin', text: 'Full control: settings, kitchens, team and payouts.', icon: Crown },
 ];
 const ROLE_BADGE: Record<Role, { label: string; color: 'green' | 'blue' | 'dark' }> = {
   kitchen: { label: 'Kitchen partner', color: 'green' },
+  delivery: { label: 'Delivery partner', color: 'blue' },
   admin: { label: 'Store manager', color: 'blue' },
   super_admin: { label: 'Super Admin', color: 'dark' },
 };
@@ -98,7 +103,7 @@ const AdminTeam: React.FC = () => {
     run(m._id, () => apiJson(API_ENDPOINTS.FORCE_LOGOUT_ADMIN(m._id), { method: 'POST' }));
   };
   const remove = async (m: Member) => {
-    if (!(await confirm({ title: `Remove ${m.name}?`, description: <>{m.email} will lose access to the panel permanently.</>, confirmLabel: 'Remove', tone: 'danger' }))) return;
+    if (!(await confirm({ title: `Remove ${m.name}?`, description: <>{m.email || m.phone} will lose access to the panel permanently.</>, confirmLabel: 'Remove', tone: 'danger' }))) return;
     run(m._id, () => apiJson(API_ENDPOINTS.DELETE_ADMIN(m._id), { method: 'DELETE' }));
   };
 
@@ -110,8 +115,9 @@ const AdminTeam: React.FC = () => {
         actions={<Button icon={UserPlus} onClick={() => setModal({ mode: 'create' })}>Add login</Button>}
       />
 
-      <StatGroup cols={4} className="mb-6">
+      <StatGroup cols={5} className="mb-6">
         <StatCard label="Kitchen partners" value={count('kitchen')} loading={loading && !members.length} />
+        <StatCard label="Delivery partners" value={count('delivery')} loading={loading && !members.length} />
         <StatCard label="Store managers" value={count('admin')} loading={loading && !members.length} />
         <StatCard label="Super Admins" value={count('super_admin')} loading={loading && !members.length} />
         <StatCard label="Blocked" value={members.filter((m) => m.isBlocked).length} loading={loading && !members.length} />
@@ -131,6 +137,7 @@ const AdminTeam: React.FC = () => {
           items={[
             { value: 'all', label: 'Everyone', count: members.length },
             { value: 'kitchen', label: 'Kitchen partners', count: count('kitchen') },
+            { value: 'delivery', label: 'Delivery partners', count: count('delivery') },
             { value: 'admin', label: 'Managers', count: count('admin') },
             { value: 'super_admin', label: 'Super Admins', count: count('super_admin') },
           ]}
@@ -160,7 +167,7 @@ const AdminTeam: React.FC = () => {
                           <Avatar name={m.name} src={m.picture} size={36} />
                           <div className="min-w-0">
                             <p className="truncate font-semibold text-ink-900">{m.name} {self && <span className="text-xs font-normal text-ink-400">(you)</span>}</p>
-                            <p className="truncate text-xs text-ink-500">{m.email}{m.phone ? ` · ${m.phone}` : ''}</p>
+                            <p className="truncate text-xs text-ink-500">{[m.email, m.phone && `+91 ${m.phone}`].filter(Boolean).join(' · ')}</p>
                           </div>
                         </div>
                       </td>
@@ -216,25 +223,31 @@ export const MemberModal: React.FC<{
   onSaved: () => void;
 }> = ({ mode, member, isSelf, kitchens, presetKitchenId, onClose, onSaved }) => {
   const [form, setForm] = useState<FormState>(() => member
-    ? { name: member.name, email: member.email, phone: member.phone || '', role: member.role, kitchenId: member.kitchen?._id || '', password: '' }
+    ? { name: member.name, email: member.email || '', phone: member.phone || '', role: member.role, kitchenId: member.kitchen?._id || '', password: '', vehicleType: member.rider?.vehicleType || 'bike', vehicleNumber: member.rider?.vehicleNumber || '' }
     : { ...EMPTY, kitchenId: presetKitchenId || '' });
   const [showPw, setShowPw] = useState(mode === 'create');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
+  const [created, setCreated] = useState<{ email: string; password: string; phone: string } | null>(null);
+  const phoneLogin = PHONE_LOGIN.includes(form.role);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (form.role === 'kitchen' && !form.kitchenId) { setError('Choose the kitchen this login belongs to'); return; }
+    if (phoneLogin && !form.email.trim() && !/^[6-9]\d{9}$/.test(form.phone)) { setError('Add their mobile number (they log in with an OTP) or an email + password'); return; }
     setSaving(true);
     try {
-      const body: Record<string, unknown> = { name: form.name, phone: form.phone, role: form.role, kitchenId: form.role === 'kitchen' ? form.kitchenId : undefined };
+      const body: Record<string, unknown> = {
+        name: form.name, phone: form.phone, role: form.role,
+        kitchenId: form.role === 'kitchen' ? form.kitchenId : undefined,
+        ...(form.role === 'delivery' ? { vehicleType: form.vehicleType, vehicleNumber: form.vehicleNumber } : {}),
+      };
       if (mode === 'create') {
-        await apiJson(API_ENDPOINTS.CREATE_ADMIN, { method: 'POST', body: { ...body, email: form.email, password: form.password } });
-        setCreated({ email: form.email, password: form.password });
+        await apiJson(API_ENDPOINTS.CREATE_ADMIN, { method: 'POST', body: { ...body, ...(form.email.trim() ? { email: form.email.trim(), password: form.password } : {}) } });
+        setCreated({ email: form.email.trim(), password: form.password, phone: form.phone });
       } else if (member) {
-        if (!isSelf) { body.email = form.email; if (form.password) body.password = form.password; }
+        if (!isSelf) { if (form.email.trim()) body.email = form.email.trim(); if (form.password) body.password = form.password; }
         const data = await apiJson<{ message: string }>(API_ENDPOINTS.UPDATE_ADMIN(member._id), { method: 'PUT', body });
         toast.success(data.message);
         onSaved();
@@ -247,7 +260,11 @@ export const MemberModal: React.FC<{
   };
 
   if (created) {
-    const text = `Salad Karo ${form.role === 'kitchen' ? 'kitchen' : 'admin'} login\nLink: ${window.location.origin}/login\nEmail: ${created.email}\nPassword: ${created.password}`;
+    const roleWord = form.role === 'kitchen' ? 'kitchen' : form.role === 'delivery' ? 'delivery partner' : 'admin';
+    const lines = [`Salad Karo ${roleWord} login`];
+    if (created.phone && PHONE_LOGIN.includes(form.role)) lines.push(`Open: ${window.location.origin}/login`, `Mobile: ${created.phone} (log in with the OTP you receive)`);
+    if (created.email) lines.push(`Team login: ${window.location.origin}/staff/login`, `Email: ${created.email}`, `Password: ${created.password}`);
+    const text = lines.join('\n');
     return (
       <Modal size="sm" title="Login created" description="Share these details privately (WhatsApp / in person). The password is shown only once." onClose={onSaved}
         footer={<Button onClick={onSaved}>Done</Button>}>
@@ -268,14 +285,14 @@ export const MemberModal: React.FC<{
       onSubmit={submit}
       size="lg"
       title={mode === 'create' ? 'Add a login' : `Edit ${member?.name}`}
-      description={mode === 'create' ? 'They can sign in at the normal login page with this email and password.' : 'Changing email, password, role or kitchen logs them out of every device.'}
+      description={mode === 'create' ? (phoneLogin ? 'Kitchen & delivery partners log in with their mobile number (OTP). Email + password is optional.' : 'They sign in at the Team login page with this email and password.') : 'Changing mobile, email, password, role or kitchen logs them out of every device.'}
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" loading={saving}>{mode === 'create' ? 'Create login' : 'Save changes'}</Button></>}
     >
       {!isSelf && (
         <fieldset className="mb-5">
           <legend className="mb-2 text-[13px] font-semibold text-ink-700">Role</legend>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {ROLES.map((r) => (
               <button key={r.value} type="button" onClick={() => setForm({ ...form, role: r.value })} aria-pressed={form.role === r.value}
                 className={`rounded-xl border p-3 text-left transition-colors ${form.role === r.value ? 'border-brand-600 bg-brand-50 ring-1 ring-brand-600' : 'border-ink-200 hover:border-ink-300'}`}>
@@ -301,15 +318,24 @@ export const MemberModal: React.FC<{
           </Field>
         )}
         <Field label="Full name"><input className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required minLength={2} maxLength={80} /></Field>
-        <Field label="Mobile number"><input className={inputCls} inputMode="numeric" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} placeholder="10-digit number" /></Field>
-        <Field label="Login email" hint={isSelf ? 'Change your own email from My profile' : undefined}>
-          <input className={inputCls} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required disabled={isSelf} autoComplete="off" />
+        <Field label="Mobile number" hint={phoneLogin ? 'They log in with an OTP on this number' : undefined}><input className={inputCls} inputMode="numeric" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} placeholder="10-digit number" required={phoneLogin && !form.email} /></Field>
+        {form.role === 'delivery' && !isSelf && (
+          <>
+            <Field label="Vehicle">
+              <Select ariaLabel="Vehicle" value={form.vehicleType} onChange={(v) => setForm({ ...form, vehicleType: v })}
+                options={[{ value: 'bike', label: 'Bike' }, { value: 'scooter', label: 'Scooter' }, { value: 'ev', label: 'Electric' }, { value: 'cycle', label: 'Cycle' }, { value: 'other', label: 'Other' }]} />
+            </Field>
+            <Field label="Vehicle number" hint="Optional"><input className={inputCls} value={form.vehicleNumber} onChange={(e) => setForm({ ...form, vehicleNumber: e.target.value.toUpperCase() })} maxLength={20} /></Field>
+          </>
+        )}
+        <Field label={phoneLogin ? 'Login email (optional)' : 'Login email'} hint={isSelf ? 'Change your own email from My profile' : phoneLogin ? 'Only if they also want a password login' : undefined}>
+          <input className={inputCls} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required={!phoneLogin} disabled={isSelf} autoComplete="off" />
         </Field>
-        {!isSelf && (
+        {!isSelf && (!phoneLogin || form.email.trim() || mode === 'edit') && (
           <Field label={mode === 'create' ? 'Password' : 'New password'} hint={mode === 'edit' ? 'Leave empty to keep the current password' : 'At least 8 characters with letters and numbers'}>
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <input className={`${inputCls} pr-9`} type={showPw ? 'text' : 'password'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required={mode === 'create'} autoComplete="new-password" />
+                <input className={`${inputCls} pr-9`} type={showPw ? 'text' : 'password'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required={mode === 'create' && Boolean(form.email.trim())} autoComplete="new-password" />
                 <button type="button" onClick={() => setShowPw((s) => !s)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-400" aria-label="Show password">{showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
               </div>
               <Button variant="secondary" icon={Wand2} onClick={() => { setForm({ ...form, password: generatePassword() }); setShowPw(true); }} title="Generate a strong password">Generate</Button>

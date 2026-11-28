@@ -21,6 +21,10 @@ export const API_ENDPOINTS = {
   LOGIN: '/auth/login',
   SIGNUP: '/auth/signup',
   GOOGLE_LOGIN: '/auth/google',
+  OTP_SEND: '/auth/otp/send',
+  OTP_VERIFY: '/auth/otp/verify',
+  PHONE_SEND: '/auth/phone/send',
+  PHONE_VERIFY: '/auth/phone/verify',
   LOGOUT: '/auth/logout',
   LOGOUT_ALL: '/auth/logout-all',
   REFRESH: '/auth/refresh',
@@ -104,11 +108,35 @@ export const API_ENDPOINTS = {
   ADMIN_BANNERS: '/banners/admin/all',
   BANNER: (id: string) => `/banners/${id}`,
   BANNERS_REORDER: '/banners/reorder',
+  BANNERS_STARTER: '/banners/starter',
+
+  // Delivery partners (riders)
+  RIDER_BOARD: '/delivery/board',
+  RIDER_ME: '/delivery/me',
+  RIDER_LOCATION: '/delivery/location',
+  RIDER_MY_PAYOUTS: '/delivery/me/payouts',
+  RIDER_ACCEPT: (orderId: string) => `/delivery/orders/${orderId}/accept`,
+  RIDER_PICKUP: (orderId: string) => `/delivery/orders/${orderId}/pickup`,
+  RIDER_DELIVER: (orderId: string) => `/delivery/orders/${orderId}/deliver`,
+  RIDER_RELEASE: (orderId: string) => `/delivery/orders/${orderId}/release`,
+  RIDERS: '/delivery/riders',
+  RIDER_ONLINE: (riderId: string) => `/delivery/riders/${riderId}/online`,
+  RIDER_PAYOUTS: (riderId: string) => `/delivery/riders/${riderId}/payouts`,
+  RIDER_PAYOUT: (riderId: string, payoutId: string) => `/delivery/riders/${riderId}/payouts/${payoutId}`,
+  ASSIGN_ORDER_RIDER: (orderId: string) => `/delivery/orders/${orderId}/assign`,
 
   // Coupons / offers
   COUPONS: '/coupons',
   ADMIN_COUPONS: '/coupons/admin/all',
   COUPON: (id: string) => `/coupons/${id}`,
+
+  // Salad reviews
+  SALAD_REVIEWS: (saladId: string) => `/reviews/salad/${saladId}`,
+  ORDER_REVIEWS: (orderId: string) => `/reviews/order/${orderId}`,
+  REVIEWS: '/reviews',
+  MY_REVIEW: (id: string) => `/reviews/${id}`,
+  ADMIN_REVIEWS: '/reviews/admin/all',
+  ADMIN_REVIEW: (id: string) => `/reviews/admin/${id}`,
 
   // Image uploads (Cloudinary)
   UPLOAD_SIGN: '/uploads/sign',
@@ -122,7 +150,7 @@ export const API_ENDPOINTS = {
 let refreshPromise: Promise<boolean> | null = null;
 
 // Endpoints whose 401 means "bad credentials", not "expired session".
-const NO_REFRESH = ['/auth/login', '/auth/signup', '/auth/google', '/auth/refresh', '/auth/logout'];
+const NO_REFRESH = ['/auth/login', '/auth/signup', '/auth/google', '/auth/otp/', '/auth/refresh', '/auth/logout'];
 
 export const refreshSession = (): Promise<boolean> => {
   if (!refreshPromise) {

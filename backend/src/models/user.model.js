@@ -44,12 +44,19 @@ const UserSchema = new Schema({
         type: [AddressSchema],
         default: []
     },
+    // Optional: customers who sign in with their phone number (OTP) may have no email.
+    // Uniqueness is enforced by a partial index (bottom of file) that ignores missing emails.
     email: {
         type: String,
-        required: true,
-        unique: true,
+        required: false,
         lowercase: true,
-        trim: true
+        trim: true,
+        default: undefined
+    },
+    // true once the phone number was proven with an OTP (or set by the owner for a team login)
+    phoneVerified: {
+        type: Boolean,
+        default: false
     },
     // Never returned by default. Use .select('+password') when it's really needed.
     password: {
@@ -59,7 +66,7 @@ const UserSchema = new Schema({
     },
     authProvider: {
         type: String,
-        enum: ['local', 'google'],
+        enum: ['local', 'google', 'phone'],
         default: 'local'
     },
     hasPassword: {
@@ -68,8 +75,9 @@ const UserSchema = new Schema({
     },
     role: {
         type: String,
-        // user = customer · kitchen = partner kitchen login · admin = store manager · super_admin = platform owner
-        enum: ['user', 'kitchen', 'admin', 'super_admin', 'super admin'],
+        // user = customer · kitchen = partner kitchen login · delivery = delivery partner (rider)
+        // admin = store manager · super_admin = platform owner
+        enum: ['user', 'kitchen', 'delivery', 'admin', 'super_admin', 'super admin'],
         default: 'user',
         set: function (val) {
             if (val === 'super admin' || val === 'superadmin') return 'super_admin';
@@ -81,6 +89,19 @@ const UserSchema = new Schema({
         type: Schema.Types.ObjectId,
         ref: 'kitchens',
         default: null
+    },
+    // Only for role "delivery": vehicle, on-duty switch and last known GPS position.
+    rider: {
+        type: new Schema({
+            vehicleType: { type: String, enum: ['bike', 'scooter', 'cycle', 'ev', 'other'], default: 'bike' },
+            vehicleNumber: { type: String, trim: true, maxlength: 20, default: '' },
+            isOnline: { type: Boolean, default: false },
+            onlineSince: { type: Date },
+            lat: { type: Number, min: -90, max: 90 },
+            lng: { type: Number, min: -180, max: 180 },
+            locationAt: { type: Date }
+        }, { _id: false }),
+        default: undefined
     },
     picture: {
         type: String,
@@ -157,6 +178,11 @@ const UserSchema = new Schema({
 }, { timestamps: true });
 
 UserSchema.index({ role: 1, isDeleted: 1 });
+// One account per email; accounts without an email (phone sign-in) are ignored
+UserSchema.index({ email: 1 }, { unique: true, name: 'email_unique_if_set', partialFilterExpression: { email: { $type: 'string' } } });
+// One account per VERIFIED phone number (numbers typed at checkout are not verified and may repeat)
+UserSchema.index({ phone: 1 }, { unique: true, name: 'phone_unique_if_verified', partialFilterExpression: { phoneVerified: true } });
+UserSchema.index({ role: 1, 'rider.isOnline': 1 });
 
 const UserModel = mongoose.model("users", UserSchema);
 module.exports = UserModel;

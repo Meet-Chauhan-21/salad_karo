@@ -13,7 +13,7 @@ const {
 const { getUsers, getUserDetail, updateUserStatus } = require('../controllers/customer.controller');
 const { getDashboard } = require('../controllers/dashboard.controller');
 const { getAdminSettings, updateSettings, updateStorefront } = require('../controllers/settings.controller');
-const { ensureAdmin, ensureSuperAdmin, ensureStaff } = require('../middlewares/auth.middleware');
+const { ensureAdmin, ensureSuperAdmin, ensureStaff, ensurePanel } = require('../middlewares/auth.middleware');
 const { rateLimit } = require('../middlewares/security.middleware');
 
 const credentialsLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: "Too many attempts. Please try again later." });
@@ -21,10 +21,10 @@ const credentialsLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, messag
 // Dashboard (kitchen partners get a dashboard scoped to their kitchen)
 router.get('/dashboard', ensureStaff, getDashboard);
 
-// Own profile & login credentials (every staff role)
-router.get('/profile', ensureStaff, getAdminProfile);
-router.put('/profile', ensureStaff, updateAdminProfile);
-router.put('/profile/credentials', ensureStaff, credentialsLimiter, updateAdminCredentials);
+// Own profile & login credentials (every panel role, riders included)
+router.get('/profile', ensurePanel, getAdminProfile);
+router.put('/profile', ensurePanel, updateAdminProfile);
+router.put('/profile/credentials', ensurePanel, credentialsLimiter, updateAdminCredentials);
 
 // Customers (Admin + Super Admin)
 router.get('/users', ensureAdmin, getUsers);

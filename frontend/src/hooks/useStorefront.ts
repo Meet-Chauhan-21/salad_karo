@@ -1,10 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { API_ENDPOINTS, apiJson } from '@/lib/api';
 
-export type BannerPlacement = 'hero' | 'offer' | 'strip';
+export type BannerPlacement = 'hero' | 'offer' | 'strip' | 'popup';
+export type BannerTheme = 'fresh' | 'sunrise' | 'berry' | 'ocean' | 'midnight' | 'mango' | 'festive' | 'mint';
+export type BannerAnimation = 'float' | 'bounce' | 'orbit' | 'confetti' | 'rain';
 
 export interface Banner {
   _id: string;
+  /** image = uploaded picture / GIF · animated = drawn in code (Zomato-style) */
+  kind?: 'image' | 'animated';
   title: string;
   subtitle: string;
   image: string;
@@ -12,7 +16,15 @@ export interface Banner {
   link: string;
   ctaLabel: string;
   showText: boolean;
+  theme?: BannerTheme;
+  animation?: BannerAnimation;
+  stickers?: string[];
+  badge?: string;
+  eyebrow?: string;
+  /** Tapping the banner saves this coupon for checkout */
+  couponCode?: string;
   placement: BannerPlacement;
+  updatedAt?: string;
 }
 
 export interface Coupon {
@@ -39,6 +51,7 @@ export const useBanners = () => {
     hero: data.filter((b) => b.placement === 'hero'),
     offers: data.filter((b) => b.placement === 'offer'),
     strips: data.filter((b) => b.placement === 'strip'),
+    popups: data.filter((b) => b.placement === 'popup'),
   };
 };
 

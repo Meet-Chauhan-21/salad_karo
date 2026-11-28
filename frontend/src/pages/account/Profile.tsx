@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Package, MapPin, Heart, ShieldCheck, LifeBuoy, LogOut, ChevronRight, ArrowLeft, Plus, Home, Briefcase, MapPinned,
-  Loader2, Crown, Eye, EyeOff, CheckCircle2, XCircle, Clock, MessageCircle, Phone, Mail, Star,
+  Loader2, Crown, CheckCircle2, XCircle, Clock, MessageCircle, Phone, Mail, Star, BadgeCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import Header from '@/components/layout/Header';
@@ -17,7 +17,7 @@ import { useSalads } from '@/hooks/useSalads';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { API_ENDPOINTS, ApiError, apiJson } from '@/lib/api';
 import { ACTIVE_STATUSES, shortOrderId } from '@/lib/orderStatus';
-import { passwordChecks } from '@/pages/auth/Register';
+import PhoneVerifyDialog from '@/components/auth/PhoneVerifyDialog';
 import { imgUrl, onImgError } from '@/lib/image';
 import { useAskConfirm } from '@/components/common/ConfirmDialog';
 
@@ -27,7 +27,7 @@ const TABS: { key: Tab; label: string; sub: string; icon: React.ElementType }[] 
   { key: 'orders', label: 'Orders', sub: 'Track, reorder and view past orders', icon: Package },
   { key: 'favourites', label: 'Favourites', sub: 'Salads you saved', icon: Heart },
   { key: 'addresses', label: 'Addresses', sub: 'Saved delivery locations', icon: MapPin },
-  { key: 'account', label: 'Account & security', sub: 'Name, phone, password', icon: ShieldCheck },
+  { key: 'account', label: 'Account & security', sub: 'Name, mobile number, devices', icon: ShieldCheck },
   { key: 'help', label: 'Help & support', sub: 'Chat or call us', icon: LifeBuoy },
 ];
 
@@ -72,9 +72,9 @@ const Profile: React.FC = () => {
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-extrabold md:text-[32px]">{user.name}</h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white/80">
-              {user.phone && <span>+91 {user.phone}</span>}
-              {user.phone && <span className="text-white/40">•</span>}
-              <span className="truncate">{user.email}</span>
+              {user.phone && <span className="inline-flex items-center gap-1">+91 {user.phone}{user.phoneVerified && <BadgeCheck className="h-4 w-4 text-[#7CC98C]" />}</span>}
+              {user.phone && user.email && <span className="text-white/40">•</span>}
+              {user.email && <span className="truncate">{user.email}</span>}
             </p>
             {user.membershipStatus === 'Active' && (
               <p className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2.5 py-1 text-xs font-semibold">
@@ -303,36 +303,28 @@ const AddressesSection: React.FC = () => {
 
 const AccountSection: React.FC = () => {
   const { ask, dialog } = useAskConfirm();
-  const { user, updateProfile, changePassword, logoutAllDevices } = useAuth();
+  const { user, updateProfile, logoutAllDevices } = useAuth();
   const navigate = useNavigate();
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [saving, setSaving] = useState(false);
-  const [cur, setCur] = useState('');
-  const [next, setNext] = useState('');
-  const [show, setShow] = useState(false);
-  const [pwSaving, setPwSaving] = useState(false);
-  const needsCurrent = user?.hasPassword !== false && user?.authProvider !== 'google';
-  const dirty = name !== (user?.name || '') || phone !== (user?.phone || '');
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const locked = Boolean(user?.phoneVerified);
+  const dirty = name !== (user?.name || '') || (!locked && phone !== (user?.phone || ''));
+
+  useEffect(() => { setPhone(user?.phone || ''); }, [user?.phone]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim().length < 2) return toast.error('Enter your full name');
-    if (phone && !/^[6-9]\d{9}$/.test(phone)) return toast.error('Enter a valid 10-digit mobile number');
+    if (!locked && phone && !/^[6-9]\d{9}$/.test(phone)) return toast.error('Enter a valid 10-digit mobile number');
     setSaving(true);
-    const res = await updateProfile({ name: name.trim(), phone });
+    const res = await updateProfile(locked ? { name: name.trim() } : { name: name.trim(), phone });
     setSaving(false);
     if (res.ok) toast.success('Profile updated'); else toast.error(res.error);
   };
 
-  const savePw = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!passwordChecks(next).every((c) => c.ok)) return toast.error('Use 8+ characters with letters and numbers');
-    setPwSaving(true);
-    const res = await changePassword(cur, next);
-    setPwSaving(false);
-    if (res.ok) { toast.success(res.message || 'Password updated'); setCur(''); setNext(''); } else toast.error(res.error);
-  };
+  const signedInWith = user?.authProvider === 'google' ? 'Google' : user?.authProvider === 'phone' ? 'mobile number (OTP)' : 'email';
 
   return (
     <div className="max-w-xl space-y-10">
@@ -341,31 +333,19 @@ const AccountSection: React.FC = () => {
         <div><label className="field-label" htmlFor="pf-name">Full name</label><input id="pf-name" className="field" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div>
           <label className="field-label" htmlFor="pf-phone">Mobile number</label>
-          <div className="flex h-12 items-center rounded-lg border border-ink-300 bg-white focus-within:border-brand-600 focus-within:ring-1 focus-within:ring-brand-600">
+          <div className={`flex h-12 items-center rounded-lg border bg-white ${locked ? 'border-ink-200 bg-ink-50' : 'border-ink-300 focus-within:border-brand-600 focus-within:ring-1 focus-within:ring-brand-600'}`}>
             <span className="border-r border-ink-200 px-3 text-[15px] text-ink-500">+91</span>
-            <input id="pf-phone" className="h-full w-full bg-transparent px-3 text-[15px] outline-none" inputMode="numeric" maxLength={10} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} />
+            <input id="pf-phone" className="h-full w-full bg-transparent px-3 text-[15px] outline-none disabled:text-ink-700" inputMode="numeric" maxLength={10} value={phone} disabled={locked} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} />
+            {locked ? (
+              <span className="mr-2 flex shrink-0 items-center gap-1 rounded-full bg-brand-50 px-2 py-1 text-xs font-bold text-brand-700"><BadgeCheck className="h-3.5 w-3.5" /> Verified</span>
+            ) : null}
+            <button type="button" onClick={() => setVerifyOpen(true)} className="mr-2 shrink-0 rounded-md px-2 py-1 text-xs font-bold uppercase text-brand-600 hover:bg-brand-50">{locked ? 'Change' : 'Verify'}</button>
           </div>
+          <p className="mt-1 text-xs text-ink-500">{locked ? 'You can log in with this number. Changing it needs an OTP on the new number.' : 'Verify your number to log in with it and get delivery calls.'}</p>
         </div>
-        <div><label className="field-label" htmlFor="pf-email">Email</label><input id="pf-email" className="field" value={user?.email || ''} disabled /></div>
+        {user?.email && <div><label className="field-label" htmlFor="pf-email">Email</label><input id="pf-email" className="field" value={user.email} disabled /></div>}
+        <p className="text-xs text-ink-500">Signed in with {signedInWith}.</p>
         <button type="submit" disabled={!dirty || saving} className="btn btn-md btn-primary">{saving && <Loader2 className="h-4 w-4 animate-spin" />} Save changes</button>
-      </form>
-
-      <form onSubmit={savePw} className="space-y-4 border-t border-ink-200 pt-8">
-        <div>
-          <h3 className="text-base font-extrabold text-ink-900">{needsCurrent ? 'Change password' : 'Set a password'}</h3>
-          <p className="mt-1 text-sm text-ink-500">{needsCurrent ? 'Other devices will be signed out.' : 'You signed in with Google. Add a password to also sign in with email.'}</p>
-        </div>
-        {needsCurrent && <input className="field" type={show ? 'text' : 'password'} placeholder="Current password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} />}
-        <div className="relative">
-          <input className="field pr-12" type={show ? 'text' : 'password'} placeholder="New password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
-          <button type="button" onClick={() => setShow((s) => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-ink-500" aria-label="Toggle password visibility">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
-        </div>
-        {next && (
-          <ul className="flex flex-wrap gap-x-4 gap-y-1">
-            {passwordChecks(next).map((c) => <li key={c.label} className={`text-xs ${c.ok ? 'text-brand-700' : 'text-ink-400'}`}>{c.ok ? '✓' : '•'} {c.label}</li>)}
-          </ul>
-        )}
-        <button type="submit" disabled={pwSaving || !next} className="btn btn-md btn-dark">{pwSaving && <Loader2 className="h-4 w-4 animate-spin" />} Update password</button>
       </form>
 
       <div className="border-t border-ink-200 pt-8">
@@ -375,6 +355,7 @@ const AccountSection: React.FC = () => {
           Logout from all devices
         </button>
       </div>
+      {verifyOpen && <PhoneVerifyDialog initialPhone={locked ? '' : phone} onClose={() => setVerifyOpen(false)} />}
       {dialog}
     </div>
   );
